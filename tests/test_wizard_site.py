@@ -171,6 +171,7 @@ def _happy_path_script(
     capacity_mw: str = "75",
     source_type: str = "validated_ortho",
     legacy_fixture: bool = False,
+    module_w_dc: str = "",
 ) -> tuple[str, ...]:
     """Standard happy-path answers for a customer-profile cascade."""
     base = (
@@ -190,7 +191,7 @@ def _happy_path_script(
         "",                       # sensor_calibration_id (default)
         "",                       # calibration_date_utc (default)
         "",                       # ortho_path or frames_dir (default)
-        "",                       # module_w_dc (cascade default)
+        module_w_dc,              # module_w_dc (cascade default; REQUIRED ad hoc)
         "",                       # specific_yield (cascade default)
         "",                       # tariff (cascade default)
         "",                       # PR (cascade default)
@@ -272,7 +273,7 @@ def test_wizard_ad_hoc_no_customer_slug_uses_ad_hoc_tenant(tmp_path):
     result = run_wizard(
         repo_root=repo,
         customer_name="Prospect Co",
-        prompt=_scripted_prompt(*_happy_path_script()),
+        prompt=_scripted_prompt(*_happy_path_script(module_w_dc="405")),
     )
     assert result.written is True
     assert result.short_id == "permian-block-3-2026-06-15"
@@ -480,3 +481,56 @@ def test_cli_rejects_nonexistent_repo_root(tmp_path, capsys):
     assert rc == 2
     err = capsys.readouterr().err
     assert "repo-root is not a directory" in err
+
+
+# --------------------------------------------------------------------------- #
+# The module nameplate is required: inherited from a profile, else asked      #
+# --------------------------------------------------------------------------- #
+
+def test_an_ad_hoc_site_asks_for_the_nameplate_until_it_is_typed(tmp_path):
+    """No profile, no default: an empty answer is asked again. 550 W used to
+    be accepted with Enter and multiplied into every $ figure."""
+    from tnv.wizard.site import _AD_HOC_DEFAULTS
+
+    assert "module_w_dc" not in _AD_HOC_DEFAULTS
+    script = list(_happy_path_script(module_w_dc="405"))
+    i = script.index("405")
+    script[i:i + 1] = ["", "", "405"]
+    repo = _make_repo(tmp_path)
+    result = run_wizard(repo_root=repo, customer_name="Prospect Co",
+                        prompt=_scripted_prompt(*script))
+    assert result.written is True
+    doc = tomllib.loads(result.site_toml_path.read_text(encoding="utf-8"))
+    assert doc["loss_model"]["module_w_dc"] == 405.0
+
+
+def test_a_profile_without_a_nameplate_does_not_supply_one(tmp_path):
+    """A customer.toml that omits the field (or carries 0) inherits
+    nothing for it: the site wizard asks."""
+    repo = _make_repo(tmp_path)
+    customer_dir = repo / "customers" / "bare"
+    customer_dir.mkdir(parents=True)
+    (customer_dir / "customer.toml").write_text(
+        '[identity]\nlegal_name = "Bare"\nslug = "bare"\n'
+        '[technical_defaults]\nmodule_w_dc = 0\n', encoding="utf-8")
+    script = list(_happy_path_script(module_w_dc="405"))
+    i = script.index("405")
+    script[i:i + 1] = ["", "405"]
+    result = run_wizard(repo_root=repo, customer_slug="bare",
+                        prompt=_scripted_prompt(*script))
+    assert result.written is True
+    doc = tomllib.loads(result.site_toml_path.read_text(encoding="utf-8"))
+    assert doc["loss_model"]["module_w_dc"] == 405.0
+
+
+def test_an_ad_hoc_prompt_that_never_answers_the_nameplate_fails_loudly(tmp_path):
+    from tnv.errors import OperatorFacingError
+
+    script = list(_happy_path_script(module_w_dc="405"))
+    i = script.index("405")
+    script[i:i + 1] = ["", "", ""]                   # three empty answers
+    repo = _make_repo(tmp_path)
+    with pytest.raises(OperatorFacingError) as exc:
+        run_wizard(repo_root=repo, customer_name="Prospect Co",
+                   prompt=_scripted_prompt(*script))
+    assert "module nameplate (W DC) is required" in str(exc.value)

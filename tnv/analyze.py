@@ -63,6 +63,7 @@ from .cluster import (
 )
 from . import suppression
 from .detect import _is_publishable_model_version
+from .errors import OperatorFacingError
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .classify import _load_thresholds
@@ -377,8 +378,21 @@ def run(site_dir: Path) -> dict:
     )
 
     # 2. Production loss
+    nameplate = (cfg.get("loss_model") or {}).get("module_w_dc")
+    if (not isinstance(nameplate, (int, float)) or isinstance(nameplate, bool)
+            or nameplate <= 0):
+        # 🔴 No default, ever. Every kW, MWh and $ figure in the report
+        # multiplies by this number, and a default of 550 W sat silently
+        # behind Permian's 405 W modules. A missing nameplate is a missing
+        # fact about the site; say so and stop (owner's call 2026-10-20).
+        raise OperatorFacingError(
+            "This site has no module nameplate: [loss_model].module_w_dc is "
+            "missing from site.toml (or is 0). Set it to the W DC per module "
+            "from the module datasheet and run Analyze again. There is no "
+            "default — every MW and $ figure in the report multiplies by it."
+        )
     lm = LossModel(
-        module_w_dc=float(cfg["loss_model"]["module_w_dc"]),
+        module_w_dc=float(nameplate),
         specific_yield_kwh_per_kw=float(cfg["loss_model"]["specific_yield_kwh_per_kw"]),
         tariff_usd_per_kwh=float(cfg["loss_model"]["tariff_usd_per_kwh"]),
         performance_ratio=float(cfg["loss_model"].get("performance_ratio", 0.83)),

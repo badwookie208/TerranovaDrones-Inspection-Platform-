@@ -195,7 +195,7 @@ def _happy_path_script(
         "",   # storm_response_oncall (n)
         # §4 (8)
         "",   # module_technology
-        "",   # module_w_dc
+        "405",   # module_w_dc — REQUIRED, no default to accept
         "",   # mounting
         "",   # dc_architecture
         "",   # module_level_monitoring
@@ -280,7 +280,7 @@ def test_wizard_happy_path_writes_customer_toml_and_transcript(tmp_path):
     assert doc["identity"]["naics"] == "221114"
     assert doc["contacts"]["billing"]["payment_terms"] == "Net 30"
     assert doc["portfolio"]["inspection_cadence"] == "annual"
-    assert doc["technical_defaults"]["module_w_dc"] == 550.0
+    assert doc["technical_defaults"]["module_w_dc"] == 405.0
     assert doc["economics_defaults"]["tariff_usd_per_kwh"] == 0.052
     assert doc["delivery"]["method"] == "secure-link"
     assert doc["compliance"]["jurisdiction"] == "USA"
@@ -877,3 +877,58 @@ def test_cli_rejects_nonexistent_repo_root(tmp_path, capsys):
     assert rc == 2
     err = capsys.readouterr().err
     assert "repo-root is not a directory" in err
+
+
+# --------------------------------------------------------------------------- #
+# The module nameplate is required: no default anywhere                         #
+# --------------------------------------------------------------------------- #
+
+def test_the_nameplate_has_no_default_and_an_empty_answer_is_asked_again(tmp_path):
+    """🔴 550 W sat behind Permian's 405 W modules. Every MW and $ figure
+    multiplies by it, so there is nothing to accept with Enter: the wizard
+    asks until a number is typed, and the template carries none."""
+    from tnv.wizard.customer_defaults import DEFAULTS
+
+    assert "module_w_dc" not in DEFAULTS
+    script = list(_happy_path_script())
+    i = script.index("405")
+    script[i:i + 1] = ["", "", "405"]            # two empty answers, then the value
+    repo = _make_repo(tmp_path)
+    result = run_wizard(repo_root=repo, customer_name="Acme Energy Holdings",
+                        prompt=_scripted_prompt(*script))
+    assert result.written is True
+    doc = tomllib.loads(result.customer_toml_path.read_text(encoding="utf-8"))
+    assert doc["technical_defaults"]["module_w_dc"] == 405.0
+
+
+def test_project_to_toml_omits_the_nameplate_rather_than_writing_a_default_or_zero():
+    answers = CustomerAnswers(legal_name="Acme", slug="acme", date_onboarded="2026-06-08")
+    assert "module_w_dc" not in _project_to_toml(answers)["technical_defaults"]
+    answers = CustomerAnswers(legal_name="Acme", slug="acme", date_onboarded="2026-06-08",
+                              module_w_dc=405.0)
+    assert _project_to_toml(answers)["technical_defaults"]["module_w_dc"] == 405.0
+
+
+def test_a_prompt_that_never_answers_the_nameplate_fails_loudly_instead_of_spinning(tmp_path):
+    """A scripted prompt or a closed stdin answering "" forever: three asks,
+    then an operator-facing error naming the field — never a hang, never
+    an invented number."""
+    from tnv.errors import OperatorFacingError
+    from tnv.wizard._common import REQUIRED_ANSWER_ATTEMPTS
+
+    script = list(_happy_path_script())
+    i = script.index("405")
+    asked: list[str] = []
+
+    def _prompt(msg: str) -> str:
+        asked.append(msg)
+        if "module_w_dc" in msg:
+            return ""
+        return script.pop(0) if script else ""
+    del script[i]
+    repo = _make_repo(tmp_path)
+    with pytest.raises(OperatorFacingError) as exc:
+        run_wizard(repo_root=repo, customer_name="Acme Energy Holdings", prompt=_prompt)
+    assert "module_w_dc is required" in str(exc.value)
+    assert sum(1 for m in asked if "module_w_dc" in m) == REQUIRED_ANSWER_ATTEMPTS == 3
+    assert not (repo / "customers" / "acme-energy-holdings" / "customer.toml").exists()

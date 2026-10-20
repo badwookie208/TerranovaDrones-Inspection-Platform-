@@ -138,3 +138,19 @@ def test_a_customer_file_that_omits_a_key_still_yields_a_complete_block(tmp_path
     for key in ("specific_yield_kwh_per_kw", "tariff_usd_per_kwh",
                 "performance_ratio"):
         assert isinstance(lm[key], float)
+
+
+def test_a_customer_without_a_nameplate_yields_a_block_without_one_not_550(tmp_path, monkeypatch):
+    """🔴 The cascade used to fill in 550 W for a customer whose file omitted
+    the field — and `tnv.analyze` then priced the site on it. Now the key is
+    left out, and Analyze refuses to run the loss model and names it."""
+    (tmp_path / "customers" / "bare").mkdir(parents=True)
+    (tmp_path / "customers" / "bare" / "customer.toml").write_text(
+        '[economics_defaults]\ntariff_usd_per_kwh = 0.06\n', encoding="utf-8")
+    monkeypatch.setattr(idraft, "_REPO_ROOT_FOR_DRAFT", tmp_path)
+    lm = idraft._apply_draft_to_site_dict({}, _draft(slug="bare"))["loss_model"]
+    assert "module_w_dc" not in lm
+    assert lm["tariff_usd_per_kwh"] == 0.06 and isinstance(lm["performance_ratio"], float)
+    (tmp_path / "customers" / "bare" / "customer.toml").write_text(
+        '[technical_defaults]\nmodule_w_dc = 0\n', encoding="utf-8")
+    assert "module_w_dc" not in idraft._apply_draft_to_site_dict({}, _draft(slug="bare"))["loss_model"]

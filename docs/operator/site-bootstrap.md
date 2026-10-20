@@ -90,8 +90,12 @@ value as the bracketed default. Press Enter to accept; type a
 value to override per-site.
 
 Ad-hoc sites (no `--customer-slug`, only `--customer-name`) fall
-back to platform defaults: 550 W modules, 1800 kWh/kW yield,
-$0.05/kWh tariff, 0.83 performance ratio.
+back to platform defaults for yield (1800 kWh/kW), tariff ($0.05/kWh)
+and performance ratio (0.83). The **module nameplate (W DC) has no
+default**: the wizard asks until you type it, the customer form refuses
+to save without it, and Analyze stops and names the field if a site.toml
+lacks it — every MW and $ figure multiplies by it, and a default once sat
+silently behind a customer's 405 W modules.
 
 ---
 

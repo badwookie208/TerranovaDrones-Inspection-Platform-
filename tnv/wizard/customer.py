@@ -36,7 +36,9 @@ from pathlib import Path
 from typing import Any, Callable
 
 from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT, is_stewardship_naics
+from tnv.errors import OperatorFacingError
 from tnv.wizard._common import (
+    REQUIRED_ANSWER_ATTEMPTS,
     ask_choice,
     ask_float,
     ask_string,
@@ -107,7 +109,7 @@ class CustomerAnswers:
     storm_response_oncall: bool = False
     # Technical defaults
     module_technology: str = "monocrystalline"
-    module_w_dc: float = 550.0
+    module_w_dc: float | None = None     # REQUIRED; asked without a default
     mounting: str = "fixed-tilt"
     dc_architecture: str = "string-inverter"
     module_level_monitoring: bool = False
@@ -429,6 +431,30 @@ def _collect_answers(
         )
         return value if value is not None else default
 
+    def _float_required(field_key: str, *, min_value: float = 0.0,
+                        max_value: float = float("inf")) -> float:
+        """No bracketed default and no way past an empty answer: a value the
+        money multiplies by is typed from the datasheet, not inherited from
+        a template (the 550 W default sat behind Permian's 405 W modules)."""
+        ctx = PROMPT_CONTEXT.get(field_key, field_key)
+        print(f"\n  {ctx}")
+        for _attempt in range(REQUIRED_ANSWER_ATTEMPTS):
+            value = ask_float(
+                prompt, field_key,
+                default=None, min_value=min_value, max_value=max_value,
+            )
+            if value is not None:
+                return value
+            print("    required: no default — read it off the module datasheet")
+        # A prompt that keeps answering nothing (a script, a closed stdin)
+        # must not spin forever and must not get a number invented for it.
+        raise OperatorFacingError(
+            f"{field_key} is required and was not given after "
+            f"{REQUIRED_ANSWER_ATTEMPTS} prompts: there is no default — every "
+            "MW and $ figure multiplies by it. Run the wizard again with the "
+            "nameplate from the module datasheet."
+        )
+
     def _int(field_key: str, *, default: int, min_value: int = 0) -> int:
         value = _float(
             field_key, default=float(default),
@@ -497,9 +523,8 @@ def _collect_answers(
         choices=MODULE_TECHNOLOGIES,
         default=DEFAULTS["module_technology"],
     )
-    module_w_dc = _float(
-        "module_w_dc", default=float(DEFAULTS["module_w_dc"]),
-        min_value=50.0, max_value=2000.0,
+    module_w_dc = _float_required(
+        "module_w_dc", min_value=50.0, max_value=2000.0,
     )
     mounting = _enum(
         "mounting", choices=MOUNTING_TYPES,
@@ -834,7 +859,10 @@ def _project_to_toml(answers: CustomerAnswers) -> dict:
     }
     doc["technical_defaults"] = {
         "module_technology": answers.module_technology,
-        "module_w_dc": float(answers.module_w_dc),
+        # Written only when there is one — never a default, never 0: a
+        # file without the key reads as "required" in every consumer.
+        **({"module_w_dc": float(answers.module_w_dc)}
+           if answers.module_w_dc and answers.module_w_dc > 0 else {}),
         "mounting": answers.mounting,
         "dc_architecture": answers.dc_architecture,
         "module_level_monitoring": answers.module_level_monitoring,

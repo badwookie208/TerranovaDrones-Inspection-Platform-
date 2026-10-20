@@ -74,7 +74,9 @@ DEFAULTS: Final[dict] = {
     "storm_response_oncall": False,
     # [technical_defaults]
     "module_technology": "monocrystalline",
-    "module_w_dc": 550,
+    # NO module_w_dc: the nameplate is REQUIRED and asked without a default.
+    # Every MW figure and every $ figure multiplies by it; a default of 550
+    # sat silently behind Permian's 405 W modules (owner's call 2026-10-20).
     "mounting": "fixed-tilt",
     "dc_architecture": "string-inverter",
     "module_level_monitoring": False,

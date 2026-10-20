@@ -199,3 +199,9 @@ def coerce_float(value: Any) -> float | None:
         return float(value)
     except (TypeError, ValueError):
         return None
+
+
+#: How many empty answers a REQUIRED prompt takes before it fails loudly
+#: instead of spinning (a scripted prompt, a closed stdin) or inventing a
+#: value. The module nameplate is the first such prompt (2026-10-20).
+REQUIRED_ANSWER_ATTEMPTS = 3

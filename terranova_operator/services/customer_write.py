@@ -126,7 +126,7 @@ class CustomerPayload:
 
     # Section 4 — Technical defaults
     module_technology: str = "monocrystalline"
-    module_w_dc: float = 550.0
+    module_w_dc: float = 0.0     # 0 = not set; the form refuses to save it, the file omits it
     mounting: str = "fixed-tilt"
     dc_architecture: str = "string-inverter"
     module_level_monitoring: bool = False
@@ -328,10 +328,16 @@ def _apply_payload(existing: dict, payload: CustomerPayload) -> dict:
             "storm_response_oncall": payload.storm_response_oncall,
         }
     )
+    # The nameplate is written only when set, never as a default and never as
+    # 0: a file without the key reads as "required" in every consumer (the
+    # form, the site wizard, the intake cascade, `tnv analyze`).
+    if payload.module_w_dc and payload.module_w_dc > 0:
+        out["technical_defaults"]["module_w_dc"] = float(payload.module_w_dc)
+    else:
+        out["technical_defaults"].pop("module_w_dc", None)
     out["technical_defaults"].update(
         {
             "module_technology": payload.module_technology,
-            "module_w_dc": float(payload.module_w_dc),
             "mounting": payload.mounting,
             "dc_architecture": payload.dc_architecture,
             "module_level_monitoring": payload.module_level_monitoring,
@@ -607,7 +613,7 @@ def load_payload(repo_root: Path, slug: str) -> CustomerPayload | None:
         module_technology=_str(
             technical_defaults, "module_technology", "monocrystalline",
         ),
-        module_w_dc=_float(technical_defaults, "module_w_dc", 550.0),
+        module_w_dc=_float(technical_defaults, "module_w_dc", 0.0),   # missing reads as 0 = required
         mounting=_str(technical_defaults, "mounting", "fixed-tilt"),
         dc_architecture=_str(
             technical_defaults, "dc_architecture", "string-inverter",

@@ -280,7 +280,14 @@ class CustomerFormDialog(QDialog):
         self._module_w_dc.setObjectName("moduleWDcSpin")
         self._module_w_dc.setRange(0.0, 5000.0)
         self._module_w_dc.setDecimals(1)
-        self._module_w_dc.setValue(550.0)
+        # No default: 0 shows as "required" and the form refuses to save it.
+        # Every MW and $ figure multiplies by this number (2026-10-20).
+        self._module_w_dc.setValue(0.0)
+        self._module_w_dc.setSpecialValueText("required")
+        self._module_w_dc.setToolTip(
+            "Nameplate W DC per module, from the datasheet. Required: every MW "
+            "and $ figure multiplies by it, so there is no default."
+        )
         self._mounting = QComboBox(tab)
         self._mounting.setObjectName("mountingCombo")
         for c in MOUNTING_CHOICES:
@@ -1010,6 +1017,10 @@ class CustomerFormDialog(QDialog):
             )
         if self._mode_create and slug_exists(self._repo_root, payload.slug):
             return f"A customer with slug {payload.slug!r} already exists."
+        if not payload.module_w_dc or payload.module_w_dc <= 0:
+            return ("Module nameplate (W DC) is required: every MW and $ figure "
+                    "multiplies by it — read it off the module datasheet "
+                    "(Technical defaults tab).")
         return None
 
     def _on_save(self) -> None:

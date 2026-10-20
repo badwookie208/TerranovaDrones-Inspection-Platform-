@@ -557,7 +557,7 @@ class UnreadableSiteToml(Exception):
 #: second mapping — two readers of the same file that disagree about what it
 #: means is how one of them ends up wrong.
 _LOSS_MODEL_SOURCES = (
-    ("module_w_dc", "technical_defaults", 550.0),
+    ("module_w_dc", "technical_defaults", None),      # REQUIRED: no fallback
     ("specific_yield_kwh_per_kw", "economics_defaults", 1800.0),
     ("tariff_usd_per_kwh", "economics_defaults", 0.05),
     ("performance_ratio", "economics_defaults", 0.83),
@@ -587,7 +587,10 @@ def _customer_loss_model(repo_root: "Path | None", slug: str) -> dict:
     ⚠️ Returns ``{}`` when the customer file is missing or unreadable, so the
     caller can tell "no customer defaults" from "defaults that happen to equal
     the fallbacks". The values are only defaulted when the file EXISTS and
-    omits a key -- an absent file is not a set of zeros.
+    omits a key -- an absent file is not a set of zeros. The module
+    nameplate has NO fallback (2026-10-20): a customer without one yields a
+    block without the key, and `tnv analyze` then refuses to run the loss
+    model and names the field — never 550 W behind the customer's back.
     """
     import tomllib
 
@@ -607,9 +610,14 @@ def _customer_loss_model(repo_root: "Path | None", slug: str) -> dict:
     for key, block, fallback in _LOSS_MODEL_SOURCES:
         raw = (cfg.get(block) or {}).get(key)
         try:
-            out[key] = float(raw) if raw is not None else float(fallback)
+            value = float(raw) if raw is not None and not isinstance(raw, bool) else None
         except (TypeError, ValueError):
+            value = None
+        if value is not None and (fallback is not None or value > 0):
+            out[key] = value
+        elif fallback is not None:
             out[key] = float(fallback)
+        # else: required and absent — leave the key out, visibly
     # ⚠️ Provenance, because #601 was a pricing error nobody could trace: every
     # dollar figure in every delivered report was ~17% low from a
     # double-applied performance ratio. A later dispute has to be able to tell
