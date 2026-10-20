@@ -120,6 +120,10 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #: nobody's total). Its MEAN is not a floor on the costing mean and is not
 #: comparable with it — it counts each sitting's warm-up on row 0 and keeps
 #: spans the interval gap rule drops; `tnv adjudication-throughput` says so.
+#: `on_item_since_key_s` (later on 2026-10-20) is the seconds the keyed item
+#: was current INSIDE its own keypress interval — the field the report's
+#: self-check pairs with the interval; `on_screen_s` cannot serve, since a
+#: per-item total and a per-item interval cover different windows.
 #: ⚠️ `actor`
 #: is SELF-REPORTED machine identity, not authentication: it attributes labour
 #: and names whom to ask; it is NOT the per-finding human-attestation control
@@ -1236,6 +1240,16 @@ SHOWN_AT_FIELD = "shown_at_utc"
 #: no item); absent, never 0, when a visit could not be timed.
 ON_SCREEN_FIELD = "on_screen_s"
 
+#: Seconds the keyed item was the current row INSIDE this keypress's own
+#: interval — since the previous keypress on this panel (or the panel opening
+#: the site). At most the interval, by construction; the interval minus it is
+#: time with another row, or none, current (browsing, scrolling). Written
+#: beside ``keyed_at_utc``; absent, never 0, when it could not be timed. The
+#: paired self-check in ``tnv adjudication-throughput`` rests on THIS field:
+#: a per-item ``on_screen_s`` total and a per-item interval cover different
+#: windows and shift time between items (measurement review 2026-10-20).
+ON_ITEM_FIELD = "on_item_since_key_s"
+
 #: Who pressed the key: ``operator:<git user.email or USERNAME>``. Attribution
 #: for labour and for finding the person to ask — NOT an authenticated
 #: identity and NOT an attestation control (see the module comment above).
@@ -1245,7 +1259,8 @@ ACTOR_FIELD = "actor"
 #: :func:`stamp_decision_times`: an unchanged decision keeps all of them, a
 #: decision re-made without a fresh keypress loses all of them, because each
 #: describes the keypress that decided the OLD verdict.
-KEYPRESS_FIELDS: tuple[str, ...] = (KEYED_AT_FIELD, SHOWN_AT_FIELD, ON_SCREEN_FIELD, ACTOR_FIELD)
+KEYPRESS_FIELDS: tuple[str, ...] = (
+    KEYED_AT_FIELD, SHOWN_AT_FIELD, ON_SCREEN_FIELD, ON_ITEM_FIELD, ACTOR_FIELD)
 
 
 def _same_decision(old: dict, new: dict) -> bool:
@@ -1280,8 +1295,9 @@ def stamp_decision_times(
     (`tnv.screening.resolve_contested_module`) passes the old stamp back,
     and that is not a keypress. Never invented.
 
-    ``shown_at_utc``, ``on_screen_s`` and ``actor`` (:data:`KEYPRESS_FIELDS`)
-    are carried by the same rule, as a set: the first two only mean anything
+    ``shown_at_utc``, ``on_screen_s``, ``on_item_since_key_s`` and ``actor``
+    (:data:`KEYPRESS_FIELDS`) are carried by the same rule, as a set: the
+    screen-time fields only mean anything
     beside the keypress they were measured for, so they go wherever
     ``keyed_at_utc`` goes; a passed-through keypress drags the passed-through
     ``actor`` with it (the record came back whole from a writer that is not
@@ -1324,6 +1340,7 @@ def stamp_decision_times(
                 item.pop(KEYED_AT_FIELD, None)
                 item.pop(SHOWN_AT_FIELD, None)
                 item.pop(ON_SCREEN_FIELD, None)
+                item.pop(ON_ITEM_FIELD, None)
             if passed_through:
                 item.pop(ACTOR_FIELD, None)     # came back whole, not pressed
         out[did] = item

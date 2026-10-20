@@ -276,13 +276,13 @@ def test_save_then_reload_carries_the_stamp(tmp_path):
 _K1, _S1 = "2026-10-20T15:00:10+00:00", "2026-10-20T15:00:00+00:00"
 _K2, _S2 = "2026-10-20T16:00:20+00:00", "2026-10-20T16:00:05+00:00"
 _NOW = "2026-10-20T17:00:00+00:00"
-_KP = {"keyed_at_utc", "shown_at_utc", "on_screen_s", "actor"}
+_KP = {"keyed_at_utc", "shown_at_utc", "on_screen_s", "on_item_since_key_s", "actor"}
 
 
-def _rec(verdict, keyed=None, shown=None, on_screen=None, actor=None, **extra):
+def _rec(verdict, keyed=None, shown=None, on_screen=None, actor=None, on_item=None, **extra):
     out = {"verdict": verdict, **extra}
     for k, v in (("keyed_at_utc", keyed), ("shown_at_utc", shown),
-                 ("on_screen_s", on_screen), ("actor", actor)):
+                 ("on_screen_s", on_screen), ("on_item_since_key_s", on_item), ("actor", actor)):
         if v is not None:
             out[k] = v
     return out
@@ -293,17 +293,19 @@ def test_the_keypress_facts_are_carried_with_an_unchanged_decision_and_dropped_w
     nothing new keeps all of them; a changed decision with no keypress of its
     own keeps none; a record passed back whole with a changed class (the
     `resolve_contested_module` shape) is not that person pressing a key."""
-    prior = {"d1": _rec("confirmed", _K1, _S1, 10.0, "operator:a")}
+    prior = {"d1": _rec("confirmed", _K1, _S1, 10.0, "operator:a", on_item=8.0)}
     same = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}}, _NOW)
     assert {k: same["d1"][k] for k in _KP} == {"keyed_at_utc": _K1, "shown_at_utc": _S1,
-                                                "on_screen_s": 10.0, "actor": "operator:a"}
+                                                "on_screen_s": 10.0, "on_item_since_key_s": 8.0,
+                                                "actor": "operator:a"}
     changed = stamp_decision_times(prior, {"d1": {"verdict": "rejected"}}, _NOW)
     assert not _KP & set(changed["d1"])
-    passed = stamp_decision_times(prior, {"d1": _rec("rejected", _K1, _S1, 10.0, "operator:a")}, _NOW)
+    passed = stamp_decision_times(prior, {"d1": _rec("rejected", _K1, _S1, 10.0, "operator:a", on_item=8.0)}, _NOW)
     assert not _KP & set(passed["d1"])
-    fresh = stamp_decision_times(prior, {"d1": _rec("rejected", _K2, _S2, 15.0, "operator:b")}, _NOW)
+    fresh = stamp_decision_times(prior, {"d1": _rec("rejected", _K2, _S2, 15.0, "operator:b", on_item=12.0)}, _NOW)
     assert {k: fresh["d1"][k] for k in _KP} == {"keyed_at_utc": _K2, "shown_at_utc": _S2,
-                                                 "on_screen_s": 15.0, "actor": "operator:b"}
+                                                 "on_screen_s": 15.0, "on_item_since_key_s": 12.0,
+                                                 "actor": "operator:b"}
 
 
 def test_a_fresh_keypress_on_an_unchanged_decision_does_not_inherit_the_old_keypress_facts():
@@ -360,11 +362,12 @@ def test_a_re_keyed_verdict_does_not_inherit_the_old_records_keypress_facts(tmp_
     saved = load_adjudications(site)
     assert list(saved) == ["old"] and saved["old"]["verdict"] == "rejected"
     assert not _KP & set(saved["old"])
-    save_adjudications(site, {"old": _rec("rejected", _K2, _S2, 15.0, "operator:b", module_id="M")})
+    save_adjudications(site, {"old": _rec("rejected", _K2, _S2, 15.0, "operator:b", on_item=12.0, module_id="M")})
     save_adjudications(site, {"newer": {"verdict": "rejected", "module_id": "M"}})
     kept = load_adjudications(site)["old"]
     assert {k: kept[k] for k in _KP} == {"keyed_at_utc": _K2, "shown_at_utc": _S2,
-                                         "on_screen_s": 15.0, "actor": "operator:b"}
+                                         "on_screen_s": 15.0, "on_item_since_key_s": 12.0,
+                                         "actor": "operator:b"}
 
 
 def test_a_re_key_with_a_fresh_keypress_but_no_screen_time_does_not_keep_the_old_screen_time(tmp_path):

@@ -672,7 +672,7 @@ def test_every_keypress_is_appended_at_the_key_not_at_save(qtbot, tmp_path, monk
     assert lines == [{
         "schema_version": 1, "keyed_at_utc": _t(6), "detection_id": "d0",
         "verdict": "confirmed", "verdict_class": None, "prior": None,
-        "shown_at_utc": _t(0), "on_screen_s": 6.0,
+        "shown_at_utc": _t(0), "on_screen_s": 6.0, "on_item_since_key_s": 6.0,
         "actor": "operator:test@terranova", "site_short_id": "s1",
     }]
     assert panel.save() is not None
@@ -958,3 +958,99 @@ def test_a_real_letter_keypress_on_the_focused_list_rejects_and_does_not_type_ah
     assert panel.pending()["d0"] == {"verdict": "rejected", "verdict_class": None,
                                      "rejection_reason": "ground"}
     assert panel.current_detection_id() == "d1" and searched == []
+
+
+# ---------------------------------------------------------------------------
+# on_item_since_key_s: the keyed row's share of its own keypress window
+# ---------------------------------------------------------------------------
+
+def test_an_auto_advanced_keypress_has_the_row_current_for_its_whole_window(qtbot, tmp_path, monkeypatch):
+    """d0 shown at 0, keyed at 6 (d1 shown at 6), d1 keyed at 15: d1's window
+    is 6 → 15 and d1 was current for all 9 s of it."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(15)])
+    _pin_clock(monkeypatch, [_t(6), _t(15)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")
+    panel._record_and_advance("rejected")
+    assert panel._keyed_on_item_s == {"d0": 6.0, "d1": 9.0}
+    lines = _log_lines(tmp_path)
+    assert [l["on_item_since_key_s"] for l in lines] == [6.0, 9.0]
+    assert panel.save() is not None
+    from tnv.review_queue import load_adjudications
+    saved = load_adjudications(_site(tmp_path))
+    assert (saved["d0"]["on_item_since_key_s"], saved["d1"]["on_item_since_key_s"]) == (6.0, 9.0)
+
+
+def test_browsing_another_row_inside_the_window_is_not_on_the_keyed_item(qtbot, tmp_path, monkeypatch):
+    """After keying d0 at 6 the operator goes down to d2 at 10, looks 20 s,
+    comes back to d1 at 30 and keys it at 35: d1's window is 6 → 35 (29 s),
+    d1 current for 4 + 5 = 9 s; the 20 s on d2 are another row's."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(10), _t(30), _t(35)])
+    _pin_clock(monkeypatch, [_t(6), _t(35)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")          # d0 keyed at 6; d1 current from 6
+    panel._items_list.setCurrentRow(2)              # d2 at 10 (d1: 4 s since the key)
+    panel._items_list.setCurrentRow(1)              # back to d1 at 30
+    panel._record_and_advance("confirmed")          # d1 keyed at 35
+    assert panel._keyed_on_item_s["d1"] == 9.0
+    assert panel._keyed_on_screen_s["d1"] == 9.0    # the per-item total agrees here...
+
+
+def test_the_digit_after_a_c_reports_only_the_time_back_on_the_item(qtbot, tmp_path, monkeypatch):
+    """C on d0 at 40 (whole window on d0), d1 current 40 → 46, Up at 46, digit
+    at 48: the digit's window is 40 → 48 with d0 current for 2 s. The
+    per-item total (`on_screen_s`) reads 42 s for d0 — it cannot say which
+    6 s were on d1; this field can."""
+    from PySide6.QtGui import QShortcut
+
+    def press(key: str) -> None:
+        [s for s in panel.findChildren(QShortcut) if s.key().toString() == key][0].activated.emit()
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(40), _t(46)])
+    _pin_clock(monkeypatch, [_t(40), _t(48)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    press("C")
+    panel._items_list.setCurrentRow(0)
+    press("1")
+    assert panel._keyed_on_item_s["d0"] == 2.0 and panel._keyed_on_screen_s["d0"] == 42.0
+    lines = _log_lines(tmp_path)
+    assert [l["on_item_since_key_s"] for l in lines] == [40.0, 2.0]
+
+
+def test_a_clear_carries_its_window_and_a_window_that_cannot_be_timed_leaves_the_field_absent(
+    qtbot, tmp_path, monkeypatch,
+):
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(7)])
+    _pin_clock(monkeypatch, [_t(5), _t(9)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("unsure")
+    panel._items_list.setCurrentRow(0)              # d1: 2 s since the key, then d0 at 7
+    panel._apply_verdict(None)                      # cleared at 9: d0 current 2 s of the 4 s window
+    assert _log_lines(tmp_path)[1]["on_item_since_key_s"] == 2.0
+    # a clock stepped back: the window cannot be timed — absent, never 0.0
+    _pin_display_clock(monkeypatch, [_t(20)])
+    _pin_clock(monkeypatch, [_t(12)])
+    panel._items_list.setCurrentRow(1)              # shown at 20
+    panel._apply_verdict("confirmed")               # keyed at 12
+    assert "d1" not in panel._keyed_on_item_s
+    assert "on_item_since_key_s" not in _log_lines(tmp_path)[2]
+
+
+def test_the_window_field_survives_a_reload_and_is_not_inherited_by_a_disk_loaded_verdict(
+    qtbot, tmp_path, monkeypatch,
+):
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(20), _t(20)])
+    _pin_clock(monkeypatch, [_t(6)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")
+    assert panel.save() is not None
+    panel.refresh()
+    assert panel._keyed_on_item_s == {}             # reloaded from disk, where it already lives
+    assert panel.save() is not None
+    from tnv.review_queue import load_adjudications
+    assert load_adjudications(_site(tmp_path))["d0"]["on_item_since_key_s"] == 6.0
