@@ -86,6 +86,15 @@ _VERDICT_UNSET = "(unset)"
 #: The single key that records each verdict. Chosen as the initial of the word
 #: so there is nothing to memorise, and shown on the button itself.
 _VERDICT_KEYS = {"confirmed": "C", "rejected": "R", "unsure": "U"}
+#: One letter REJECTS WITH THE REASON and advances — one keypress, like C.
+#: Before this a reason cost R → Up → mouse on the combo, and 541 of 988
+#: rejects on block 087 carry none; the reason is the hard-negative label the
+#: detector gates are trained against (readiness memo item 6; owner's choice
+#: 2026-10-20). `R` stays "rejected, reason not recorded"; the stats line
+#: counts those so the omission is visible. Keyed by the gates' own reason
+#: vocabulary (`REJECTION_REASONS`); a reason without a key here is reachable
+#: from the combo only, and the legend test keeps the two in step.
+_REASON_KEYS = {"ground": "G", "reflection": "F", "shadow": "S", "edge": "E", "other": "O"}
 _VERDICT_LABELS = {"confirmed": "Confirm", "rejected": "Reject", "unsure": "Unsure"}
 
 #: Separator between the two halves of the keycap legend. One line, so the
@@ -422,9 +431,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         digits = "   ".join(
             f"[{i + 1}] {label}" for i, (_slug, label) in enumerate(self._digit_classes())
         )
+        reasons = "   ".join(
+            f"[{k}] {r}" for r, k in _REASON_KEYS.items() if r in REJECTION_REASONS
+        )
         return (
             f"{verdicts}   [Backspace] clear   [Up/Down] move   "
             f"[Ctrl+S] save" + _LEGEND_SEP + f"Class (after Confirm):   {digits}"
+            + _LEGEND_SEP + f"Reject because:   {reasons}"
         )
 
     def _install_shortcuts(self) -> None:
@@ -448,6 +461,12 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
 
         for verdict, key in _VERDICT_KEYS.items():
             bind(key, lambda v=verdict: self._record_and_advance(v))
+        # One letter = reject WITH the reason, then advance. Only reasons the
+        # vocabulary still has are bound, so a renamed reason loses its key
+        # loudly (legend test) instead of writing a word the gates never used.
+        for reason, key in _REASON_KEYS.items():
+            if reason in REJECTION_REASONS:
+                bind(key, lambda r=reason: self._reject_because_and_advance(r))
         # Clear does NOT advance: you cleared it to look again.
         bind("Backspace", lambda: self._apply_verdict(None))
         bind("Delete", lambda: self._apply_verdict(None))
@@ -1425,10 +1444,13 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             btn.setChecked(v == verdict)
 
     def _apply_verdict(self, verdict: "str | None") -> None:
-        """Record `verdict` for the current item, carrying the class/reason.
+        """Record `verdict` for the current item, carrying the class/reason
+        the combos currently show.
 
-        The single funnel for the buttons AND the keyboard, so the two can
-        never drift apart.
+        The funnel for the buttons and the verdict keys, so the two cannot
+        drift apart. The reason keys (`_reject_because_and_advance`) name
+        their reason outright and go to `set_verdict` directly — the one
+        place every route meets.
         """
         did = self.current_detection_id()
         if did is None:
@@ -1461,6 +1483,18 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         if self.current_detection_id() is None:
             return
         self._apply_verdict(verdict)
+        self._advance()
+
+    def _reject_because_and_advance(self, reason: str) -> None:
+        """The reason keys: reject the current item WITH `reason` in one
+        keypress and move on. Goes through `set_verdict` like every other
+        route, so the keypress is stamped, logged and carried the same way;
+        on an item already rejected without a reason this is a refinement
+        (a new decision, a new keypress), never a second reject."""
+        did = self.current_detection_id()
+        if did is None or reason not in REJECTION_REASONS:
+            return
+        self.set_verdict(did, "rejected", rejection_reason=reason)
         self._advance()
 
     def _advance(self) -> None:
