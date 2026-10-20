@@ -382,7 +382,8 @@ def _collect_answers(
     if cascade.slug:
         print(
             f"Customer profile: {cascade.slug} ({cascade.name})\n"
-            f"  Inherited: module_w_dc={cascade.module_w_dc}W; "
+            f"  Inherited: module_w_dc="
+            f"{(str(cascade.module_w_dc) + 'W') if (cascade.module_w_dc or 0) > 0 else '(not set — will ask)'}; "
             f"specific_yield={cascade.specific_yield_kwh_per_kw}; "
             f"tariff=${cascade.tariff_usd_per_kwh}/kWh; "
             f"PR={cascade.performance_ratio}\n"

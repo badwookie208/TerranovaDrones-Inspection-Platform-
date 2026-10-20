@@ -154,3 +154,31 @@ def test_a_customer_without_a_nameplate_yields_a_block_without_one_not_550(tmp_p
     (tmp_path / "customers" / "bare" / "customer.toml").write_text(
         '[technical_defaults]\nmodule_w_dc = 0\n', encoding="utf-8")
     assert "module_w_dc" not in idraft._apply_draft_to_site_dict({}, _draft(slug="bare"))["loss_model"]
+
+
+def test_an_existing_block_without_a_nameplate_is_back_filled_from_the_customer_and_nothing_else_moves(
+    tmp_path, monkeypatch,
+):
+    """🔴 Code review: once the cascade stops inventing 550, a site whose
+    [loss_model] block predates the customer's nameplate is stuck — Analyze
+    refuses, the operator fixes the customer record, Submit again, same
+    error. Gap-fill the ONE missing key; never touch a negotiated tariff."""
+    (tmp_path / "customers" / "late").mkdir(parents=True)
+    (tmp_path / "customers" / "late" / "customer.toml").write_text(
+        '[technical_defaults]\nmodule_w_dc = 405\n[economics_defaults]\ntariff_usd_per_kwh = 0.06\n',
+        encoding="utf-8")
+    monkeypatch.setattr(idraft, "_REPO_ROOT_FOR_DRAFT", tmp_path)
+    own = {"loss_model": {"tariff_usd_per_kwh": 0.099, "specific_yield_kwh_per_kw": 1700.0}}
+    out = idraft._apply_draft_to_site_dict(dict(own), _draft(slug="late"))
+    assert out["loss_model"]["module_w_dc"] == 405.0
+    assert out["loss_model"]["tariff_usd_per_kwh"] == 0.099            # the site's own, kept
+    assert out["loss_model"]["specific_yield_kwh_per_kw"] == 1700.0
+    # a block carrying 0 is back-filled too; one carrying a real value is not touched
+    out = idraft._apply_draft_to_site_dict({"loss_model": {"module_w_dc": 0}}, _draft(slug="late"))
+    assert out["loss_model"]["module_w_dc"] == 405.0
+    out = idraft._apply_draft_to_site_dict({"loss_model": {"module_w_dc": 600.0}}, _draft(slug="late"))
+    assert out["loss_model"]["module_w_dc"] == 600.0
+    # ...and when the customer has none either, the gap stays visible
+    (tmp_path / "customers" / "late" / "customer.toml").write_text('[economics_defaults]\n', encoding="utf-8")
+    out = idraft._apply_draft_to_site_dict({"loss_model": {"tariff_usd_per_kwh": 0.099}}, _draft(slug="late"))
+    assert "module_w_dc" not in out["loss_model"] and out["loss_model"]["tariff_usd_per_kwh"] == 0.099

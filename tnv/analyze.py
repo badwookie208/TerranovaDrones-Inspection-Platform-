@@ -387,9 +387,12 @@ def run(site_dir: Path) -> dict:
         # fact about the site; say so and stop (owner's call 2026-10-20).
         raise OperatorFacingError(
             "This site has no module nameplate: [loss_model].module_w_dc is "
-            "missing from site.toml (or is 0). Set it to the W DC per module "
-            "from the module datasheet and run Analyze again. There is no "
-            "default — every MW and $ figure in the report multiplies by it."
+            "missing from site.toml, or is not a number above 0. Set it to the "
+            "W DC per module from the module datasheet — in the app: open the "
+            "customer record, fill 'Module nameplate (W DC)', save, and Submit "
+            "the inspection again; or edit site.toml by hand — then run "
+            "Analyze again. There is no default: every MW and $ figure in the "
+            "report multiplies by it."
         )
     lm = LossModel(
         module_w_dc=float(nameplate),

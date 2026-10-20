@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from tnv._cli_prog import resolve_prog
+from tnv.errors import OperatorFacingError
 
 
 def cli(argv: list[str] | None = None) -> int:
@@ -409,6 +410,11 @@ def _run_preflight(args) -> int:
     except FileNotFoundError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except OperatorFacingError as exc:
+        # Written to be read verbatim (a required answer not given): the
+        # message, not a stack.
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         print("\nwizard aborted; nothing written.", file=sys.stderr)
         return 130
@@ -460,6 +466,11 @@ def _run_commissioning_acceptance(args) -> int:
             audit_emit=audit_emit,
         )
     except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OperatorFacingError as exc:
+        # Written to be read verbatim (a required answer not given): the
+        # message, not a stack.
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -523,6 +534,11 @@ def _run_site(args) -> int:
             audit_emit=audit_emit,
         )
     except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OperatorFacingError as exc:
+        # Written to be read verbatim (a required answer not given): the
+        # message, not a stack.
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -589,6 +605,11 @@ def _run_substation(args) -> int:
             audit_emit=audit_emit,
         )
     except FileNotFoundError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OperatorFacingError as exc:
+        # Written to be read verbatim (a required answer not given): the
+        # message, not a stack.
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:
@@ -667,6 +688,9 @@ def _run_customer(args) -> int:
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
+    except OperatorFacingError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     except KeyboardInterrupt:
         print("\nwizard aborted; nothing written.", file=sys.stderr)
         return 130
@@ -722,6 +746,9 @@ def _run_aircraft(args) -> int:
             audit_emit=emit_platform_event,
         )
     except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    except OperatorFacingError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     except KeyboardInterrupt:

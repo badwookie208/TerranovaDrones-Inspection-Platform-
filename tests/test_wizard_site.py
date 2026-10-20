@@ -542,3 +542,15 @@ def test_an_ad_hoc_prompt_that_never_answers_the_nameplate_fails_loudly(tmp_path
         run_wizard(repo_root=repo, customer_name="Prospect Co", prompt=_prompt)
     assert "module nameplate (W DC) is required" in str(exc.value)
     assert sum(1 for m in asked if "module nameplate" in m) == REQUIRED_ANSWER_ATTEMPTS == 3
+
+
+def test_the_banner_says_the_nameplate_will_be_asked_when_the_profile_has_none(tmp_path, capsys):
+    repo = _make_repo(tmp_path)
+    customer_dir = repo / "customers" / "bare"
+    customer_dir.mkdir(parents=True)
+    (customer_dir / "customer.toml").write_text('[identity]\nlegal_name = "Bare"\nslug = "bare"\n',
+                                                encoding="utf-8")
+    script = list(_happy_path_script(module_w_dc="405"))
+    run_wizard(repo_root=repo, customer_slug="bare", prompt=_scripted_prompt(*script))
+    out = capsys.readouterr().out
+    assert "module_w_dc=(not set — will ask)" in out and "NoneW" not in out

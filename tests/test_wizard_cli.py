@@ -240,3 +240,20 @@ def test_cli_unknown_subcommand_still_errors() -> None:
         cli_module.cli(["nonsense-subcommand"])
     # argparse exits 2 on parse failure.
     assert exc_info.value.code == 2
+
+
+def test_a_required_answer_never_given_is_an_error_line_not_a_traceback(tmp_path, capsys):
+    """Three empty answers to the nameplate: the CLI prints the operator-facing
+    message and exits 2 — the stack the error class exists to avoid."""
+    from unittest.mock import patch
+
+    from tnv.wizard import cli as wizard_cli
+
+    answers = iter(["Blk", "5", "", "", "", "", "", "", "", "", "", "", "", "", "", "",
+                    "", "", "", "", "", "", "", "", "", "", "", "", "", ""])
+    with patch("builtins.input", side_effect=lambda *_: next(answers, "")):
+        rc = wizard_cli.main(["site", "--repo-root", str(tmp_path), "--customer-name", "Adhoc Co",
+                              "--site-name", "Blk", "--capacity-mw", "5"])
+    err = capsys.readouterr().err
+    assert rc == 2
+    assert "module nameplate (W DC) is required" in err and "Traceback" not in err

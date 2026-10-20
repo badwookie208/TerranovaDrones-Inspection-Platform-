@@ -970,13 +970,25 @@ def _apply_draft_to_site_dict(existing: dict, draft: IntakeDraft) -> dict:
     # tariff, and silently replacing it with the portfolio default would move
     # every dollar figure in its report with nothing on screen to show it
     # happened. Inheritance fills a gap; it does not win an argument.
-    if not out.get("loss_model"):
+    existing = out.get("loss_model")
+    nameplate = (existing or {}).get("module_w_dc") if isinstance(existing, dict) else None
+    nameplate_missing = (not isinstance(nameplate, (int, float)) or isinstance(nameplate, bool)
+                         or nameplate <= 0)
+    if not existing or nameplate_missing:
         inherited = _customer_loss_model(
             getattr(draft, "repo_root", None) or _REPO_ROOT_FOR_DRAFT,
             (out.get("customer") or {}).get("slug") or draft.customer_slug,
         )
-        if inherited:
+        if inherited and not existing:
             out["loss_model"] = inherited
+        elif inherited and nameplate_missing and inherited.get("module_w_dc"):
+            # Gap-filling ONE missing key is not the overwrite guarded
+            # against above: a block written before the customer record had
+            # a nameplate (or before the field was required) stays stuck
+            # otherwise — Analyze refuses to run, the operator sets the
+            # nameplate on the customer form, Submit again, same error
+            # (code review 2026-10-20). Only the nameplate, only when absent.
+            existing["module_w_dc"] = inherited["module_w_dc"]
 
     if draft.short_id:
         out["site"]["short_id"] = draft.short_id
