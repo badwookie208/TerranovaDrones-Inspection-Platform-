@@ -728,3 +728,126 @@ def test_cli_reads_the_log_beside_the_records(tmp_path, capsys):
     assert "keyed again" in out and "on 1 items: changed 1" in out
     assert cli([str(site), "--json"]) == 0
     assert json.loads(capsys.readouterr().out)["rekeys"]["changed"] == 1
+
+
+# --------------------------------------------------------------------------- #
+# How sure is the mean? A bootstrap band over SITTINGS (else items, optimistic)
+# --------------------------------------------------------------------------- #
+
+def _sittings(*per_sitting: tuple, gap_s: float = 300.0, actor="operator:a") -> dict:
+    """``(n_items, step_s)`` per sitting → one record per item, sittings
+    separated by a 2 × gap break. The first item of each sitting is untimed."""
+    t0 = datetime.fromisoformat(T0)
+    adj: dict = {}
+    t = 0.0
+    for s, (n, step) in enumerate(per_sitting):
+        for i in range(n):
+            adj[f"s{s}i{i}"] = {"verdict": "confirmed", "actor": actor,
+                                "keyed_at_utc": (t0 + timedelta(seconds=t)).isoformat()}
+            t += step
+        t += 2 * gap_s
+    return adj
+
+
+def test_the_band_is_resampled_over_sittings_when_there_are_five_and_brackets_the_mean():
+    from tnv.adjudication_throughput import MIN_SITTINGS_FOR_CI
+
+    # five sittings of 11 items: 5, 25, 5, 25, 5 s per verdict
+    adj = _sittings(*[(11, s) for s in (5.0, 25.0, 5.0, 25.0, 5.0)])
+    r = adjudication_throughput(adj)
+    assert r["n_sittings"] == 5 == MIN_SITTINGS_FOR_CI and r["n_items"] == 50
+    assert r["mean_s_per_verdict"] == 13.0
+    ci = r["ci"]
+    assert ci["basis"] == "sittings" and ci["status"] == "sittings" and ci["n_sittings"] == 5
+    assert ci["low"] < 13.0 < ci["high"]
+    # Sittings this different give a wide band: the all-5 s and all-25 s
+    # resamples are each (1/5)^5-rare, but mixes of 1:4 are common.
+    assert ci["low"] <= 9.0 and ci["high"] >= 17.0
+    text = format_report(r)
+    assert "95 % band" in text and "bootstrap over 5 sittings, 2,000 resamples" in text
+    assert "OPTIMISTIC" not in text
+    assert "hours per 1,000 verdicts        3.61   (band" in text
+
+
+def test_below_five_sittings_the_band_is_over_items_and_says_optimistic():
+    adj = _sittings((11, 5.0), (11, 25.0), (11, 5.0))        # the owner's three-rank sample
+    r = adjudication_throughput(adj)
+    assert r["n_sittings"] == 3 and r["mean_s_per_verdict"] == pytest.approx(35.0 / 3)
+    ci = r["ci"]
+    assert ci["basis"] == "items" and ci["status"] == "optimistic" and ci["n_items"] == 30
+    assert ci["low"] < r["mean_s_per_verdict"] < ci["high"]
+    text = format_report(r)
+    assert "bootstrap over 30 ITEMS — 3 sittings is too few to resample (needs 5)" in text
+    assert "this band is OPTIMISTIC" in text
+
+
+def test_the_sittings_band_is_wider_than_the_item_band_when_sittings_differ():
+    """The reason the unit matters: items inside a sitting are alike, so
+    resampling items hides the between-sitting spread."""
+    from tnv.adjudication_throughput import bootstrap_ci, item_times, _intervals_per_actor, timed_keypresses
+
+    adj = _sittings(*[(11, s) for s in (5.0, 25.0, 5.0, 25.0, 5.0)])
+    presses = timed_keypresses(adj)["keypresses"]
+    intervals, _ = _intervals_per_actor(presses)
+    items = item_times(intervals, 300.0)["items"]
+    over_sittings = bootstrap_ci(items)
+    over_items = bootstrap_ci(items, min_sittings=99)
+    assert over_items["basis"] == "items" and over_sittings["basis"] == "sittings"
+    assert (over_sittings["high"] - over_sittings["low"]) > 1.5 * (over_items["high"] - over_items["low"])
+
+
+def test_the_band_is_deterministic_run_to_run_and_moves_with_the_seed():
+    from tnv.adjudication_throughput import bootstrap_ci, item_times, _intervals_per_actor, timed_keypresses
+
+    # Seven sittings with distinct means, so the resample means are not a
+    # handful of discrete values and a different seed lands elsewhere.
+    adj = _sittings(*[(11, s) for s in (4.0, 7.0, 10.0, 13.0, 16.0, 19.0, 22.0)])
+    intervals, _ = _intervals_per_actor(timed_keypresses(adj)["keypresses"])
+    items = item_times(intervals, 300.0)["items"]
+    a, b = bootstrap_ci(items), bootstrap_ci(items)
+    assert (a["low"], a["high"]) == (b["low"], b["high"])
+    # The seed is used: with three resamples the band is the min and max of
+    # three draws, and five seeds cannot all agree on them.
+    bands = {(bootstrap_ci(items, seed=s, resamples=3)["low"],
+              bootstrap_ci(items, seed=s, resamples=3)["high"]) for s in range(5)}
+    assert len(bands) > 1
+    assert bootstrap_ci(items, seed=3, resamples=3) == bootstrap_ci(items, seed=3, resamples=3)
+    assert adjudication_throughput(adj)["ci"] == a
+
+
+def test_no_band_when_the_mean_is_not_measurable():
+    r = adjudication_throughput(_regular(5))
+    assert r["status"] == "not_measurable" and r["ci"] is None
+    assert "band" not in format_report(r)
+
+
+def test_a_sitting_holding_only_a_cleared_item_adds_seconds_but_no_verdict():
+    from tnv.adjudication_throughput import bootstrap_ci
+
+    items = {f"v{i}": {"seconds": 10.0, "verdict": True, "sitting": ("a", i // 3)} for i in range(15)}
+    items["c"] = {"seconds": 40.0, "verdict": False, "sitting": ("a", 9)}
+    ci = bootstrap_ci(items)
+    assert ci["basis"] == "sittings" and ci["n_sittings"] == 6 and ci["n_items"] == 15
+    # every resample mean is ≥ 10 (each verdict item is exactly 10 s and
+    # the cleared item only adds seconds), and above 10 whenever sitting 9 is drawn
+    assert ci["low"] >= 10.0 and ci["high"] > 10.0
+    assert bootstrap_ci({"c": {"seconds": 40.0, "verdict": False, "sitting": ("a", 0)}})["status"] == "not_computable"
+
+
+def test_item_times_assigns_an_item_to_the_sitting_of_its_first_counted_interval():
+    from tnv.adjudication_throughput import item_times, _intervals_per_actor, timed_keypresses
+
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(6)]
+    presses += [(1000.0, "d2", "rejected", {"verdict": "confirmed", "verdict_class": None}),
+                (1010.0, "d9", "confirmed", None)]
+    intervals, _ = _intervals_per_actor(timed_keypresses({}, _log(*presses))["keypresses"])
+    it = item_times(intervals, 300.0)
+    assert it["items"]["d2"]["sitting"] == ("operator:a", 0)    # re-keyed in sitting 1, timed in 0
+    assert it["items"]["d9"]["sitting"] == ("operator:a", 1)
+    assert it["n_sittings"] == 2 and it["items"]["d2"]["seconds"] == 10.0   # the re-key's interval was the break
+
+
+def test_rates_at_gap_is_unchanged_by_the_refactor_on_a_known_file():
+    r = adjudication_throughput(_regular(31))
+    assert (r["n_items"], r["mean_s_per_verdict"], r["median_s_per_verdict"], r["p90_s_per_verdict"],
+            r["status"], r["sessions"], r["n_sittings"]) == (30, 10.0, 10.0, 10.0, "measured", 1, 1)

@@ -401,7 +401,9 @@ queue and whose seat the key was pressed from (your git e-mail, or your
 Windows login name — a label for the labour, not a signature). Every key is also appended, as it happens, to
 `review_queue/keypresses.jsonl` — a re-key and a Backspace clear
 included — so a changed mind keeps both instants and the report sums all
-of an item's keys into that item. After
+of an item's keys into that item. The report also prints a 95 % band on
+the mean, resampled over sittings when there are five or more, else over
+items and marked OPTIMISTIC — quote a range from a sittings band only. After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the
