@@ -74,8 +74,12 @@ each keypress, ``on_item_since_key_s``: the seconds the keyed item was the
 current row INSIDE that keypress's own interval (since the previous key).
 The report pairs it with the interval per KEYPRESS and prints, time
 weighted, the share of the paired interval time that had the keyed row
-current; the rest had another row, or none, current — rows browsed and
-not keyed, scrolling past keyed rows. It WARNS below 70 %. It is paired
+current; the rest had another row, or none, current — a look at the next
+row before Up on the classify path, rows browsed and never keyed,
+scrolling past keyed rows. It WARNS below 70 %, naming all three: the
+field cannot yet tell a look at a row keyed later (labour that landed in
+the wrong item's interval) from browsing, and on the classify path alone
+a slow Up moves the share (second review pass). It is paired
 per keypress and not per item, and it does not use ``on_screen_s``: that
 is a per-ITEM total over every visit, including visits inside other
 items' intervals, so a per-item ratio shifts time between items and reads
@@ -713,7 +717,8 @@ def _valid_seconds(value: object) -> Optional[float]:
 
 
 def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
-                  keypress_log: Optional[dict], session_gap_s: float) -> dict:
+                  keypress_log: Optional[dict], session_gap_s: float,
+                  items: Optional[dict] = None) -> dict:
     """The paired self-check on the costing assumption (measurement review
     of #890, and its own review 2026-10-20): the per-item figure takes every
     within-gap interval as time spent on the item its keypress ended at.
@@ -721,8 +726,15 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
     window — the seconds the keyed item was the current row since the
     previous keypress — so for each within-gap interval whose keypress
     carries one, the interval minus it is time with ANOTHER row, or none,
-    current: rows browsed and not keyed, scrolling past keyed rows. Paired
-    per KEYPRESS, never per item: a per-item on-screen total covers every
+    current — a look at the next row before Up on the classify path, a
+    row browsed and never keyed, scrolling past keyed rows. ⚠️ The field
+    cannot tell those apart yet (that needs the window's per-row seconds
+    in the log): time on a row keyed LATER is labour on a verdict that
+    landed in the wrong item's interval, not browsing, and on the
+    classify path alone a 6 s look at the next row before Up reads as
+    38 % "another row" (second review pass, probed) — so the wording
+    names all three and the warning never says "not on the verdict".
+    Paired per KEYPRESS, never per item: a per-item on-screen total covers every
     visit, including visits inside other items' intervals, so a per-item
     ratio shifts time between items and reads both above and below 1 for
     an operator who never browsed at all.
@@ -739,7 +751,13 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
 
     Values are read from the log line of that keypress, else from the
     record when its instant is the interval's end (the record wins where
-    both exist). A value above its interval (two clocks, or a foreign
+    both exist). With ``items`` (from :func:`item_times`) the pairs are
+    restricted to intervals ending at a COUNTED item, the population the
+    costing mean is taken over (a sitting-first item's digit interval and
+    an item summed over the gap are out of both). A value above its
+    interval (the panel's window starts at the previous key on THIS panel,
+    the interval at the previous key on the actor's timeline — they differ
+    only for one actor keying from two panels at once; or a foreign
     writer) is counted in ``n_over`` and clipped to the interval. Fewer
     than :data:`MIN_INTERVALS_FOR_RATES` pairs: not computable.
     Returns ``{"n", "n_over", "interval_seconds", "on_item_seconds",
@@ -759,7 +777,8 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
             if ts is not None and v is not None:
                 looks[(str(did), ts.isoformat())] = v          # the record wins
     pairs = [(looks[(iv["to_id"], iv["to_utc"])], iv["seconds"]) for iv in intervals
-             if iv["seconds"] <= session_gap_s and (iv["to_id"], iv["to_utc"]) in looks]
+             if iv["seconds"] <= session_gap_s and (iv["to_id"], iv["to_utc"]) in looks
+             and (items is None or iv["to_id"] in items)]
     total = float(sum(s for _, s in pairs))
     on_item = float(sum(min(v, s) for v, s in pairs))
     out = {"n": len(pairs), "n_over": sum(1 for v, s in pairs if v > s),
@@ -840,7 +859,7 @@ def adjudication_throughput(
         "gap_sensitivity": table,
         "longest_intervals": longest,
         "on_screen": on_screen_times(adjudications, session_gap_s),
-        "on_item_check": on_item_check(intervals, adjudications, keypress_log, session_gap_s),
+        "on_item_check": on_item_check(intervals, adjudications, keypress_log, session_gap_s, items),
         "by_actor": verdicts_by_actor(adjudications),
         "actor_timelines": n_timelines,
         # Flattened headline figures, for callers that only want the number.
@@ -978,17 +997,18 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         pct = 100.0 * chk["on_item_share"]
         L.append(f"self-check: keyed row current   n {chk['n']:,} keypresses   {pct:.0f} % of their interval time"
                  f"   ({100.0 - pct:.0f} % = {_fmt(chk['other_row_seconds'] / 60.0, ' min')} with another row,"
-                 f" or none, current: browsing, scrolling"
+                 f" or none, current: a look at a row keyed later, browsing, scrolling"
                  + (f"; {chk['n_over']:,} over the interval, clipped" if chk["n_over"] else "") + ")")
         if chk["status"] == "browsing":
-            L.append("  ⚠️ most of the interval time had another row current: the mean above is labour per verdict"
-                     " INCLUDING browsing, not time on the verdict — quote it as labour")
+            L.append("  ⚠️ most of the interval time had another row current — the next item before Up on the"
+                     " classify path, rows browsed, scrolling: the mean above is labour per verdict, well above"
+                     " the time on the verdict's own row; the field cannot yet say which of the three")
         elif chk["status"] == "on_row":
             L.append("  (the keyed row was current for nearly the whole interval — all the check can see: time away"
                      " from the screen with the row unchanged reads as on the row)")
         else:
-            L.append("  (some of the interval time had another row current: the mean is labour per verdict and"
-                     " a little more than time on the row)")
+            L.append("  (some of the interval time had another row current — the next item before Up, browsing,"
+                     " scrolling: the mean is labour per verdict and a little more than time on the row)")
     os_ = report.get("on_screen") or {}
     if os_.get("n") or os_.get("n_over_gap") or os_.get("n_excluded"):
         tag = "" if os_["status"] == "measured" else "   (too few to quote)" \

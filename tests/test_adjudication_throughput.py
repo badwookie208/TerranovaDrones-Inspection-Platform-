@@ -976,7 +976,7 @@ def test_consecutive_auto_advanced_keypresses_have_the_row_current_for_the_whole
     assert chk["n"] == 12 and chk["on_item_share"] == 1.0 and chk["status"] == "on_row"
     assert chk["other_row_seconds"] == 0.0 and chk["n_over"] == 0
     text = format_report(r)
-    assert "self-check: keyed row current   n 12 keypresses   100 % of their interval time   (0 % = 0.0 min with another row, or none, current: browsing, scrolling)" in text
+    assert "self-check: keyed row current   n 12 keypresses   100 % of their interval time   (0 % = 0.0 min with another row, or none, current: a look at a row keyed later, browsing, scrolling)" in text
     assert "all the check can see" in text and "⚠️ most of the interval time" not in text
 
 
@@ -992,6 +992,7 @@ def test_browsing_is_warned_about_and_alters_no_figure():
     text = format_report(r)
     assert "50 % of their interval time   (50 % = 1.0 min with another row" in text
     assert "⚠️ most of the interval time had another row current" in text
+    assert "not time on the verdict" not in text and "cannot yet say which of the three" in text
     assert "MEAN seconds per verdict        10.0" in text
 
 
@@ -1092,6 +1093,18 @@ def test_too_few_pairs_print_no_share_and_an_untimed_or_dropped_keypress_does_no
     adj["x"] = {"verdict": "confirmed", "actor": "operator:a", "on_item_since_key_s": 400.0,
                 "keyed_at_utc": (t0 + timedelta(seconds=520)).isoformat()}
     assert adjudication_throughput(adj)["on_item_check"]["n"] == 12
+    # the pairs are the costing mean's population: a sitting-first item's
+    # digit interval is untimed for the mean, so it is out of the check too
+    presses = [(0.0, "d0", "confirmed", None),
+               (4.0, "d0", "confirmed", {"verdict": "confirmed", "verdict_class": None})]
+    presses += [(10.0 * i, f"d{i}", "confirmed", None) for i in range(1, 13)]
+    log = _log(*presses)
+    for e in log["entries"]:
+        e["on_item_since_key_s"] = 4.0 if e["detection_id"] == "d0" else 10.0
+    log["entries"][1]["verdict_class"] = "hotspot"
+    r = adjudication_throughput({}, keypress_log=log)
+    assert r["n_items_untimed"] == 1 and r["on_item_check"]["n"] == 12
+    assert r["on_item_check"]["on_item_share"] == 1.0
 
 
 def test_a_bad_value_is_not_paired():
