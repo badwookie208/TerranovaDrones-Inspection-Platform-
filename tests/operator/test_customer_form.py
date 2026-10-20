@@ -741,3 +741,28 @@ def test_a_customer_file_without_a_nameplate_loads_as_required_not_550(qtbot, tm
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="legacy-co")
     qtbot.addWidget(dialog)
     assert dialog._module_w_dc.value() == 0.0 and dialog._module_w_dc.text() == "required"
+
+
+def test_editing_a_legacy_customer_without_a_nameplate_is_blocked_until_one_is_typed(qtbot, tmp_path):
+    """Edit mode too: a customer onboarded before the field was required
+    cannot be re-saved without one — else every legacy file would keep
+    pricing on nothing, and the form would be the one place that let it."""
+    from tests.operator.conftest import make_synthetic_customer as _mk
+
+    _mk(tmp_path, "legacy-co", legal_name="Legacy Co")
+    before = customer_toml_path(tmp_path, "legacy-co").read_text(encoding="utf-8")
+    dialog = CustomerFormDialog(tmp_path, slug_to_edit="legacy-co")
+    qtbot.addWidget(dialog)
+    dialog._on_save()                                   # the spin box untouched
+    assert "Module nameplate (W DC) is required" in dialog._status_label.text()
+    assert customer_toml_path(tmp_path, "legacy-co").read_text(encoding="utf-8") == before
+    dialog._module_w_dc.setValue(405.0)
+    dialog._on_save()
+    assert load_payload(tmp_path, "legacy-co").module_w_dc == 405.0
+
+
+def test_the_legal_name_is_checked_before_the_nameplate(qtbot, tmp_path):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._on_save()                                   # both blank
+    assert "Legal name is required" in dialog._status_label.text()

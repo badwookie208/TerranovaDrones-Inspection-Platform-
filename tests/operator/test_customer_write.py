@@ -301,6 +301,7 @@ def test_an_unset_nameplate_is_omitted_from_the_file_and_reads_back_as_unset(tmp
     import tomllib
     from terranova_operator.services.customer_write import customer_toml_path, load_payload
 
+    assert CustomerPayload(slug="x", legal_name="X").module_w_dc == 0.0   # the dataclass default
     path = save_customer(tmp_path, _payload(module_w_dc=0.0))
     doc = tomllib.loads(path.read_text(encoding="utf-8"))
     assert "module_w_dc" not in doc["technical_defaults"]
@@ -308,3 +309,7 @@ def test_an_unset_nameplate_is_omitted_from_the_file_and_reads_back_as_unset(tmp
     save_customer(tmp_path, _payload(module_w_dc=405.0))
     assert tomllib.loads(customer_toml_path(tmp_path, "acme").read_text(encoding="utf-8"))[
         "technical_defaults"]["module_w_dc"] == 405.0
+    # ...and an edit that unsets it REMOVES the key it wrote earlier
+    save_customer(tmp_path, _payload(module_w_dc=0.0))
+    assert "module_w_dc" not in tomllib.loads(
+        customer_toml_path(tmp_path, "acme").read_text(encoding="utf-8"))["technical_defaults"]

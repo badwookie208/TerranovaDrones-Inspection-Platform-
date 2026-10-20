@@ -504,15 +504,15 @@ def test_an_ad_hoc_site_asks_for_the_nameplate_until_it_is_typed(tmp_path):
     assert doc["loss_model"]["module_w_dc"] == 405.0
 
 
-def test_a_profile_without_a_nameplate_does_not_supply_one(tmp_path):
-    """A customer.toml that omits the field (or carries 0) inherits
+@pytest.mark.parametrize("technical", ['[technical_defaults]\nmodule_w_dc = 0\n', ''])
+def test_a_profile_without_a_nameplate_does_not_supply_one(tmp_path, technical):
+    """A customer.toml that omits the field, or carries 0, inherits
     nothing for it: the site wizard asks."""
     repo = _make_repo(tmp_path)
     customer_dir = repo / "customers" / "bare"
     customer_dir.mkdir(parents=True)
     (customer_dir / "customer.toml").write_text(
-        '[identity]\nlegal_name = "Bare"\nslug = "bare"\n'
-        '[technical_defaults]\nmodule_w_dc = 0\n', encoding="utf-8")
+        '[identity]\nlegal_name = "Bare"\nslug = "bare"\n' + technical, encoding="utf-8")
     script = list(_happy_path_script(module_w_dc="405"))
     i = script.index("405")
     script[i:i + 1] = ["", "405"]
@@ -526,11 +526,19 @@ def test_a_profile_without_a_nameplate_does_not_supply_one(tmp_path):
 def test_an_ad_hoc_prompt_that_never_answers_the_nameplate_fails_loudly(tmp_path):
     from tnv.errors import OperatorFacingError
 
+    from tnv.wizard._common import REQUIRED_ANSWER_ATTEMPTS
+
     script = list(_happy_path_script(module_w_dc="405"))
     i = script.index("405")
     script[i:i + 1] = ["", "", ""]                   # three empty answers
+    inner = _scripted_prompt(*script)
+    asked: list[str] = []
+
+    def _prompt(msg: str) -> str:
+        asked.append(msg)
+        return inner(msg)
     repo = _make_repo(tmp_path)
     with pytest.raises(OperatorFacingError) as exc:
-        run_wizard(repo_root=repo, customer_name="Prospect Co",
-                   prompt=_scripted_prompt(*script))
+        run_wizard(repo_root=repo, customer_name="Prospect Co", prompt=_prompt)
     assert "module nameplate (W DC) is required" in str(exc.value)
+    assert sum(1 for m in asked if "module nameplate" in m) == REQUIRED_ANSWER_ATTEMPTS == 3

@@ -923,6 +923,8 @@ def test_a_prompt_that_never_answers_the_nameplate_fails_loudly_instead_of_spinn
     def _prompt(msg: str) -> str:
         asked.append(msg)
         if "module_w_dc" in msg:
+            # Without the cap this would spin: fail the test instead of hanging.
+            assert sum(1 for m in asked if "module_w_dc" in m) <= 10, "the wizard kept asking"
             return ""
         return script.pop(0) if script else ""
     del script[i]
