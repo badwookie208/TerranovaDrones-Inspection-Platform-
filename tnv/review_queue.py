@@ -124,6 +124,16 @@ REVIEW_QUEUE_FILENAME = "queue.json"
 #: is SELF-REPORTED machine identity, not authentication: it attributes labour
 #: and names whom to ask; it is NOT the per-finding human-attestation control
 #: the 2026-09-08 review asked for, and nothing may cite it as one.
+#:
+#: ✅ FROM 2026-10-20 (later the same day) every keypress is ALSO appended,
+#: as it happens, to `review_queue/keypresses.jsonl` (`tnv.keypress_log`).
+#: This file keeps ONE keypress per detection, so a re-key overwrote the
+#: first pass's instant (its interval landed on the next item, doubled),
+#: the C → Up → digit path overwrote the C with the digit, and Backspace
+#: deleted the keypress with the record. The log keeps them all, each with
+#: `prior` (what the panel held before the key); `tnv adjudication-
+#: throughput` reads both, counts a keypress present in both once, sums an
+#: item's keypresses into that item, and prints re-keys on their own line.
 ADJUDICATIONS_FILENAME = "adjudications.json"
 
 #: Allowed verdicts an operator assigns in the B2 adjudication panel.

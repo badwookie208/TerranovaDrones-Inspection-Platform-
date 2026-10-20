@@ -122,7 +122,13 @@ photographed 405 W.
   are in nobody's total, and its mean is not comparable with the interval
   mean), `shown_at_utc` (first look) and `actor` (the seat: git e-mail or
   login name — labour attribution, NOT an attestation; intervals are built
-  per actor so two DISTINCT actors cannot halve the mean). Still to do, the owner's step: time ~100 verdicts on 072
+  per actor so two DISTINCT actors cannot halve the mean). ✅ 2026-10-20
+  (later) every keypress is also appended as it happens to
+  `review_queue/keypresses.jsonl` (re-keys, the C → digit pair, clears,
+  each with `prior`); the report sums an item's keypresses into that
+  item — the costing mean is per ITEM, so it does not fall as the
+  keyboard path doubles keypresses — and prints re-keys as their own
+  line. Still to do, the owner's step: time ~100 verdicts on 072
   **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
   ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
   queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499

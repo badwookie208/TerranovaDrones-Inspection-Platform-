@@ -301,7 +301,7 @@ def test_clearing_a_verdict_drops_its_instant_too(qtbot, tmp_path, monkeypatch):
     without a decision would be a verdict-shaped hole in the throughput data."""
     from tnv.review_queue import load_adjudications
 
-    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00"])
+    _pin_clock(monkeypatch, ["2026-10-19T15:00:00+00:00", "2026-10-19T15:00:05+00:00"])  # the clear is a keypress too
     panel = _panel(qtbot, tmp_path)
     panel._items_list.setCurrentRow(0)
     panel._record_and_advance("confirmed")
@@ -621,7 +621,7 @@ def test_screen_time_and_actor_survive_reload_and_a_save_that_decides_nothing_ne
 
 def test_clearing_a_verdict_drops_its_screen_time_too(qtbot, tmp_path, monkeypatch):
     _pin_display_clock(monkeypatch, [_t(0)])
-    _pin_clock(monkeypatch, [_t(6)])
+    _pin_clock(monkeypatch, [_t(6), _t(9)])             # the clear is a keypress too
     _pin_actor(monkeypatch)
     panel = _panel(qtbot, tmp_path)
     panel._apply_verdict("confirmed")
@@ -642,3 +642,172 @@ def test_the_actor_is_resolved_once_per_panel_not_per_keypress(qtbot, tmp_path, 
     assert panel.save() is not None
     assert panel.save() is not None
     assert len(calls) == 1 and calls[0] == tmp_path
+
+
+# ---------------------------------------------------------------------------
+# The keypress log: every key, as it happens (review_queue/keypresses.jsonl)
+# ---------------------------------------------------------------------------
+
+def _log_lines(tmp_path) -> list:
+    from tnv.keypress_log import keypress_log_path
+
+    p = keypress_log_path(_site(tmp_path))
+    if not p.is_file():
+        return []
+    return [json.loads(line) for line in p.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def test_every_keypress_is_appended_at_the_key_not_at_save(qtbot, tmp_path, monkeypatch):
+    """The record keeps one keypress per item; the log keeps them all, and
+    it is written at the KEY — a save that fails or never happens does not
+    un-spend the time. Same instant, screen facts and seat as the record,
+    so a keypress in both is one keypress."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(6)])
+    _pin_clock(monkeypatch, [_t(6)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    assert _log_lines(tmp_path) == []
+    panel._record_and_advance("confirmed")
+    lines = _log_lines(tmp_path)                    # before any save
+    assert lines == [{
+        "schema_version": 1, "keyed_at_utc": _t(6), "detection_id": "d0",
+        "verdict": "confirmed", "verdict_class": None, "prior": None,
+        "shown_at_utc": _t(0), "on_screen_s": 6.0,
+        "actor": "operator:test@terranova", "site_short_id": "s1",
+    }]
+    assert panel.save() is not None
+    assert len(_log_lines(tmp_path)) == 1           # a save appends nothing
+    assert panel.save() is not None
+    assert len(_log_lines(tmp_path)) == 1
+
+
+def test_the_c_then_digit_class_pick_is_two_lines_on_one_item_and_the_record_keeps_the_last(
+    qtbot, tmp_path, monkeypatch,
+):
+    """The path that lost labour: C auto-advances, Up + digit refines the
+    verdict and OVERWRITES the C's instant in the record. The log keeps
+    both, the second naming the C as `prior`, so the report can sum them
+    into one item instead of reading the item as its digit press alone."""
+    from PySide6.QtGui import QShortcut
+
+    from tnv.review_queue import load_adjudications
+
+    def press(key: str) -> None:
+        [s for s in panel.findChildren(QShortcut) if s.key().toString() == key][0].activated.emit()
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(40), _t(41)])
+    _pin_clock(monkeypatch, [_t(40), _t(42)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    press("C")
+    panel._items_list.setCurrentRow(0)
+    press("1")
+    slug = panel.pending()["d0"]["verdict_class"]
+    assert slug
+    lines = _log_lines(tmp_path)
+    assert [(l["detection_id"], l["keyed_at_utc"], l["verdict_class"], l["prior"], l["on_screen_s"])
+            for l in lines] == [
+        ("d0", _t(40), None, None, 40.0),
+        ("d0", _t(42), slug, {"verdict": "confirmed", "verdict_class": None}, 41.0),
+    ]
+    assert panel.save() is not None
+    assert load_adjudications(_site(tmp_path))["d0"]["keyed_at_utc"] == _t(42)
+
+
+def test_a_changed_mind_keeps_both_instants_in_the_log(qtbot, tmp_path, monkeypatch):
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(60)])
+    _pin_clock(monkeypatch, [_t(5), _t(70)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")          # d0 at 5 s
+    panel._items_list.setCurrentRow(0)              # back at 60 s
+    panel._apply_verdict("rejected")                # 70 s: changed mind
+    assert [(l["keyed_at_utc"], l["verdict"], l["prior"]) for l in _log_lines(tmp_path)] == [
+        (_t(5), "confirmed", None),
+        (_t(70), "rejected", {"verdict": "confirmed", "verdict_class": None}),
+    ]
+
+
+def test_a_backspace_clear_is_a_keypress_in_the_log_and_not_in_the_record(
+    qtbot, tmp_path, monkeypatch,
+):
+    """Backspace on a decided item: the look behind it cost time, and the
+    record forgets the item entirely. The log keeps the clear (verdict
+    null, `prior` the decision it undid, and the look measured as a
+    verdict's would be: first shown at 0 s, 5 s before the first key + 2 s
+    since coming back at 7 s). Backspace on an item holding nothing is not
+    a keypress and appends nothing — and reads no clock."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(7)])
+    _pin_clock(monkeypatch, [_t(5), _t(9)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("unsure")
+    panel._items_list.setCurrentRow(0)
+    panel._apply_verdict(None)                      # Backspace at 9 s
+    lines = _log_lines(tmp_path)
+    assert [(l["keyed_at_utc"], l["verdict"], l["prior"]) for l in lines] == [
+        (_t(5), "unsure", None),
+        (_t(9), None, {"verdict": "unsure", "verdict_class": None}),
+    ]
+    assert (lines[1]["shown_at_utc"], lines[1]["on_screen_s"]) == (_t(0), 7.0)
+    assert panel.save() is not None
+    assert "d0" not in load_adjudications(_site(tmp_path))
+    panel._apply_verdict(None)                      # nothing to clear: no line, no clock read
+    assert len(_log_lines(tmp_path)) == 2
+
+
+def test_the_log_line_carries_the_rejection_reason_only_when_recorded(qtbot, tmp_path, monkeypatch):
+    from tnv.review_queue import REJECTION_REASONS
+
+    reason = next(iter(REJECTION_REASONS))
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(8)])
+    _pin_clock(monkeypatch, [_t(5), _t(9)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("rejected")
+    panel._items_list.setCurrentRow(0)
+    panel.set_verdict("d0", "rejected", rejection_reason=reason)
+    lines = _log_lines(tmp_path)
+    assert "rejection_reason" not in lines[0]
+    assert lines[1]["rejection_reason"] == reason
+    assert lines[1]["prior"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_a_log_line_that_cannot_be_written_never_blocks_the_verdict_and_is_said_on_screen(
+    qtbot, tmp_path, monkeypatch,
+):
+    """A labour log must not cost a save of human judgement — and must not
+    pretend: the failure is counted, said on screen at the key and again
+    at the save."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    def boom(site_dir, line):
+        raise OSError("disk full")
+    monkeypatch.setattr(mod, "append_keypress", boom)
+    _pin_display_clock(monkeypatch, [_t(0), _t(5)])
+    _pin_clock(monkeypatch, [_t(5)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")
+    assert panel.pending()["d0"]["verdict"] == "confirmed"
+    assert panel._keyed_at["d0"] == _t(5)
+    assert panel._log_failures == 1
+    assert "keypress log NOT written (1)" in panel._status_label.text()
+    assert panel.save() is not None
+    assert "1 line(s) NOT written" in panel._status_label.text()
+    assert _log_lines(tmp_path) == []
+
+
+def test_pressing_the_key_an_item_already_has_appends_nothing(qtbot, tmp_path, monkeypatch):
+    """A "check my verdicts" re-walk at 2 s an item is not a decision and
+    not a keypress on the timeline (same rule as the record's instant)."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(8)])
+    _pin_clock(monkeypatch, [_t(5)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")
+    panel._items_list.setCurrentRow(0)
+    panel._apply_verdict("confirmed")               # same again: no clock read, no line
+    assert len(_log_lines(tmp_path)) == 1

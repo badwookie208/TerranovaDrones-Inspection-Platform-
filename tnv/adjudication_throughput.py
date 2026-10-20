@@ -66,6 +66,42 @@ timed (a clock stepped back, a malformed instant), and this report excludes
 and counts any negative or non-numeric value another writer sends — never
 zeroed either way.
 
+Every keypress (from 2026-10-20): the log, and figures PER ITEM
+----------------------------------------------------------------
+The record file keeps ONE keypress per detection, so three ordinary things
+lost labour from it: a re-key overwrote the first pass's instant (that
+pass's interval then landed on the NEXT item, doubled); the C → Up → digit
+class pick overwrote the C with the digit; Backspace deleted the keypress
+with the record. From 2026-10-20 the panel also appends every keypress, as
+it happens, to ``review_queue/keypresses.jsonl`` (``tnv.keypress_log``),
+with ``prior`` — what the panel held for the item before the key. This
+report reads the log beside the records: a keypress present in both counts
+once; a record keyed before the log existed is added from its own field.
+
+With both the C and the digit on the timeline, a per-KEYPRESS mean would
+read half the labour of a classified item, and the top of the 072 queue is
+29–58 % confirm-and-classify. So every figure here is PER ITEM: each
+within-gap interval is the time spent on the item it ended at, and an item
+keyed more than once has its intervals summed before the mean, median and
+tails are taken. The costing mean is working seconds ÷ items whose LAST
+keypress is a verdict, which is what it was before the log when no item
+was keyed twice (probed: identical on 60 items keyed once; identical on
+40 % C → Up → digit; identical with ten scroll-backs). Three rules keep
+it meaning that (measurement review 2026-10-20, each probed): an item
+cleared and never keyed again is in the working time but NOT in the
+denominator (else 4 % of items cleared read the hours per 1,000
+verdicts 4 % low); an item whose SUMMED time exceeds the session gap is
+dropped like a break (a C, a 200 s wait and a digit read as one 350 s
+break before the log and must not become 350 s of labour after it); a
+sitting's first item stays untimed when keyed again (its digit alone
+would enter it at the class-pick time). The
+per-keypress mean is printed beside it for comparison only, and re-keys get
+their own line: how many, on how many items, their interval time and its
+share of the working time, broken down by what the key did. The C → Up →
+digit class pick ("refined") is NOT a second look and is printed apart
+from the changed / cleared / after-clear ones; the second-look share is
+a LOWER BOUND, since the scroll back down lands on the next new item.
+
 Who pressed the keys (from 2026-10-20)
 --------------------------------------
 ``actor`` (``operator:<git user.email or USERNAME>``) is counted per
@@ -90,7 +126,7 @@ the table is verdicts per ELAPSED hour, which is what a day actually costs.
 
 Thin data
 ---------
-Fewer than 10 within-session intervals: no rates are printed (NOT
+Fewer than 10 within-session items with a verdict: no rates are printed (NOT
 MEASURABLE, exit 1). Fewer than 30: rates are marked INDICATIVE ONLY and the
 p75/p90 tail figures are withheld, because a nearest-rank p90 on fewer than
 ~20 intervals is just the maximum. ``n_intervals`` is always printed.
@@ -116,6 +152,7 @@ from tnv.review_queue import (
     _read_json,
     load_adjudications,
 )
+from tnv.keypress_log import keypress_kind, read_keypress_log
 
 #: The longest on-screen spans listed, so a dropped one can be judged.
 LONGEST_SPANS_LISTED = 5
@@ -158,15 +195,51 @@ def _percentile(sorted_values: list, q: float) -> float:
     return float(sorted_values[k - 1])
 
 
-def timed_decisions(adjudications: dict[str, dict]) -> dict:
-    """The keypress instants, deduplicated, with the exclusion counts.
+def timed_keypresses(adjudications: dict[str, dict], keypress_log: Optional[dict] = None) -> dict:
+    """Every keypress with a readable instant, oldest first, with the
+    exclusion counts.
 
-    Returns ``{"timed": [(datetime, detection_id), ...] sorted, "untimed": n,
-    "excluded_shared_instant": n, "total": n}``.
+    The log (``review_queue/keypresses.jsonl``, from 2026-10-20, read by
+    :func:`tnv.keypress_log.read_keypress_log`) holds every keypress,
+    including those a record no longer does — a re-key's first pass, the C
+    before its digit, a cleared verdict. Each record's own ``keyed_at_utc``
+    is added when the log does not hold that same keypress (same id, same
+    instant), so a file from before the log still measures, and a keypress
+    present in both counts ONCE. Instants shared by two keypresses are
+    excluded as before (two keys cannot share a microsecond).
+
+    Returns ``{"keypresses": [{"ts", "id", "actor", "verdict", "kind"}, ...],
+    "total": n records, "untimed": n records without a keypress,
+    "verdicts_timed": n records whose keypress is on the timeline,
+    "excluded_shared_instant": n records excluded for a shared instant,
+    "keypresses_excluded_shared": n keypresses excluded (both sources),
+    "log_keypresses": n log lines used, "log_unparsable": n log lines whose
+    instant could not be read, "log_duplicates": n exact duplicate lines
+    (same id, same instant — one keypress, a concatenated or restored log)}``.
+    ``kind`` is :func:`tnv.keypress_log.keypress_kind` for a logged press and
+    ``None`` for one known only from its record; the report judges re-keys
+    from the timeline instead (see :func:`rekeys`).
     """
-    stamps: list[tuple[datetime, str]] = []
-    untimed = 0
-    total = 0
+    presses: list[dict] = []
+    logged: set = set()
+    entries = (keypress_log or {}).get("entries") or []
+    unparsable = duplicates = 0
+    for e in entries:
+        ts = _parse_stamp(e.get(KEYED_AT_FIELD))
+        if ts is None:
+            unparsable += 1
+            continue
+        did = str(e.get("detection_id"))
+        if (did, ts) in logged:
+            duplicates += 1                        # an exact duplicate line is ONE keypress
+            continue
+        actor = e.get(ACTOR_FIELD)
+        presses.append({"ts": ts, "id": did, "actor": str(actor) if actor else None,
+                        "verdict": e.get("verdict"), "verdict_class": e.get("verdict_class"),
+                        "rejection_reason": e.get("rejection_reason"), "kind": keypress_kind(e)})
+        logged.add((did, ts))
+    total = untimed = 0
+    record_presses: list[tuple] = []
     for did, entry in adjudications.items():
         if not isinstance(entry, dict):
             continue
@@ -174,39 +247,52 @@ def timed_decisions(adjudications: dict[str, dict]) -> dict:
         ts = _parse_stamp(entry.get(KEYED_AT_FIELD))
         if ts is None:
             untimed += 1
-        else:
-            stamps.append((ts, str(did)))
-    counts = Counter(ts for ts, _ in stamps)
+            continue
+        record_presses.append((str(did), ts))
+        if (str(did), ts) in logged:
+            continue                                   # the same keypress, logged
+        actor = entry.get(ACTOR_FIELD)
+        presses.append({"ts": ts, "id": str(did), "actor": str(actor) if actor else None,
+                        "verdict": entry.get("verdict"), "verdict_class": entry.get("verdict_class"),
+                        "rejection_reason": entry.get("rejection_reason"), "kind": None})
+    counts = Counter(p["ts"] for p in presses)
     shared = {ts for ts, n in counts.items() if n > 1}
-    excluded = sum(1 for ts, _ in stamps if ts in shared)
-    timed = sorted((ts, did) for ts, did in stamps if ts not in shared)
-    return {"timed": timed, "untimed": untimed,
-            "excluded_shared_instant": excluded, "total": total}
+    keypresses = sorted((p for p in presses if p["ts"] not in shared),
+                        key=lambda p: (p["ts"], p["id"]))
+    return {
+        "keypresses": keypresses,
+        "total": total,
+        "untimed": untimed,
+        "verdicts_timed": sum(1 for _, ts in record_presses if ts not in shared),
+        "excluded_shared_instant": sum(1 for _, ts in record_presses if ts in shared),
+        "keypresses_excluded_shared": sum(1 for p in presses if p["ts"] in shared),
+        "log_keypresses": len(entries) - unparsable - duplicates,
+        "log_unparsable": unparsable,
+        "log_duplicates": duplicates,
+    }
 
 
-def _intervals(timed: list) -> list[dict]:
+def _intervals(presses: list[dict]) -> list[dict]:
     """Consecutive gaps, oldest first, each knowing which item it timed."""
     out = []
-    for (a, a_id), (b, b_id) in zip(timed, timed[1:]):
-        out.append({"seconds": (b - a).total_seconds(), "from_id": a_id,
-                    "to_id": b_id, "from_utc": a.isoformat(), "to_utc": b.isoformat()})
+    for a, b in zip(presses, presses[1:]):
+        out.append({"seconds": (b["ts"] - a["ts"]).total_seconds(), "from_id": a["id"],
+                    "to_id": b["id"], "from_utc": a["ts"].isoformat(), "to_utc": b["ts"].isoformat()})
     return out
 
 
-def _intervals_per_actor(timed: list, adjudications: dict[str, dict]) -> tuple:
+def _intervals_per_actor(presses: list[dict]) -> tuple:
     """One timeline per ``actor`` (unrecorded actors form one timeline), the
     intervals pooled and ordered by start. Returns ``(intervals, n_timelines)``.
 
     Two seats keying the same file over the same hour interleave into one
     timeline otherwise, and every one of their intervals halves."""
     by_actor: dict = {}
-    for ts, did in timed:
-        rec = adjudications.get(did) or {}
-        actor = rec.get(ACTOR_FIELD) if isinstance(rec, dict) else None
-        by_actor.setdefault(str(actor) if actor else None, []).append((ts, did))
+    for p in presses:
+        by_actor.setdefault(p["actor"], []).append(p)
     pooled: list[dict] = []
     for actor, group in by_actor.items():
-        for iv in _intervals(sorted(group)):
+        for iv in _intervals(sorted(group, key=lambda p: (p["ts"], p["id"]))):
             iv["actor"] = actor
             pooled.append(iv)
     pooled.sort(key=lambda iv: datetime.fromisoformat(iv["from_utc"]))   # instants, not strings
@@ -214,23 +300,95 @@ def _intervals_per_actor(timed: list, adjudications: dict[str, dict]) -> tuple:
 
 
 def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
-                 n_timelines: int = 1) -> dict:
-    """The figures at one session gap. Rates are ``None`` below
-    :data:`MIN_INTERVALS_FOR_RATES`; tails ``None`` below
-    :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data. ``n_timelines`` is
-    the number of actors whose keypresses were timed separately; each starts
-    a session of its own."""
-    within = [iv["seconds"] for iv in intervals if iv["seconds"] <= session_gap_s]
+                 n_timelines: int = 1, resolved: Optional[set] = None) -> dict:
+    """The figures at one session gap, PER ITEM — per VERDICT in the
+    denominator.
+
+    Every within-gap interval is the time spent on the item it ended at,
+    and an item keyed more than once — the C → Up → digit class pick, a
+    changed mind, a clear and a re-key — has its intervals SUMMED before
+    the mean, median and tails are taken. So the costing figure does not
+    fall as the keyboard path doubles keypresses: with the log holding both
+    the C and the digit, a per-keypress mean would read half the labour.
+    ``mean_s_per_keypress`` is the per-interval mean, printed for
+    comparison and never for cost.
+
+    Three rules keep the figure meaning what it meant before the log
+    (measurement review, 2026-10-20, each probed):
+
+    * **An item is a verdict only if its LAST keypress is one.** An item
+      cleared and never keyed again cost time (kept in the working seconds)
+      but produced no verdict, so it is out of the denominator — else
+      "hours per 1,000 verdicts" read 4 % low with 4 % of items cleared.
+      ``resolved`` is the set of ids whose last keypress holds a verdict;
+      ``None`` means every item does (a file from before the log).
+    * **The gap test applies to an item's SUMMED time too.** The record
+      alone showed a C, a 200 s wait and a digit as one 350 s interval and
+      dropped it as a break; the log shows two pieces, each under the gap,
+      and would have kept 350 s whole. Items whose sum exceeds the gap are
+      dropped like a break and counted (``dropped_items``).
+    * **An item whose FIRST keypress was untimed stays untimed.** That key
+      started a timeline, or ended an interval over the gap (no interval,
+      or a dropped one), so a later digit on it would enter it with the
+      class pick alone. Such items are counted in ``n_items_untimed`` and
+      their seconds kept out of the working time — exactly where the
+      record-only method left them. An item timed on its first key and
+      re-keyed after a break keeps its first look; the re-key's interval
+      is the break, dropped as before.
+
+    The thin-data thresholds count ITEMS with a verdict (``n_items``):
+    rates are ``None`` below :data:`MIN_INTERVALS_FOR_RATES`, tails
+    ``None`` below :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data.
+    ``n_timelines`` is the number of actors whose keypresses were timed
+    separately; each starts a session of its own."""
+    within = [iv for iv in intervals if iv["seconds"] <= session_gap_s]
     dropped = [iv["seconds"] for iv in intervals if iv["seconds"] > session_gap_s]
-    n = len(within)
+    # Items whose FIRST keypress was untimed — it started a timeline, or it
+    # ended an interval over the gap. Their first look is unknown, so a
+    # later key on them (the digit after a C) must not time them.
+    first_utc: dict = {}
+    for iv in intervals:
+        for item, utc in ((iv["from_id"], iv["from_utc"]), (iv["to_id"], iv["to_utc"])):
+            if item not in first_utc or datetime.fromisoformat(utc) < datetime.fromisoformat(first_utc[item]):
+                first_utc[item] = utc
+    timed_first = {iv["to_id"] for iv in intervals
+                   if iv["seconds"] <= session_gap_s and iv["to_utc"] == first_utc[iv["to_id"]]}
+    starts = {item for item in first_utc if item not in timed_first}
+    per_item: dict[str, float] = {}
+    n_per_item: dict[str, int] = {}
+    untimed_items: set = set()
+    untimed_seconds = 0.0
+    for iv in within:
+        if iv["to_id"] in starts:
+            untimed_items.add(iv["to_id"])
+            untimed_seconds += iv["seconds"]
+            continue
+        per_item[iv["to_id"]] = per_item.get(iv["to_id"], 0.0) + iv["seconds"]
+        n_per_item[iv["to_id"]] = n_per_item.get(iv["to_id"], 0) + 1
+    over_items = {i: s for i, s in per_item.items() if s > session_gap_s}
+    for i in over_items:
+        del per_item[i]
+    unresolved = {i: s for i, s in per_item.items() if resolved is not None and i not in resolved}
+    verdict_items = sorted(s for i, s in per_item.items() if i not in unresolved)
+    n = sum(n_per_item[i] for i in per_item)
+    n_items = len(verdict_items)
+    working = float(sum(per_item.values()))          # the unresolved clears' time included
     row = {
         "session_gap_s": session_gap_s,
         "n_intervals": n,
+        "n_items": n_items,
+        "n_items_untimed": len(untimed_items),
+        "untimed_item_seconds": float(untimed_seconds),
+        "n_unresolved": len(unresolved),
+        "unresolved_seconds": float(sum(unresolved.values())),
         "sessions": (max(1, n_timelines) + len(dropped)) if intervals else (max(1, n_timelines) if n_timed else 0),
         "dropped_intervals": len(dropped),
         "dropped_seconds": float(sum(dropped)),
-        "working_seconds": float(sum(within)),
+        "dropped_items": len(over_items),
+        "dropped_item_seconds": float(sum(over_items.values())),
+        "working_seconds": working,
         "mean_s_per_verdict": None,
+        "mean_s_per_keypress": None,
         "median_s_per_verdict": None,
         "p75_s_per_verdict": None,
         "p90_s_per_verdict": None,
@@ -238,17 +396,17 @@ def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
         "hours_per_1000_verdicts": None,
         "status": "not_measurable",
     }
-    if n >= MIN_INTERVALS_FOR_RATES:
-        s = sorted(within)
-        mean = float(sum(s) / n)
+    if n_items >= MIN_INTERVALS_FOR_RATES:
+        mean = working / n_items
         row["mean_s_per_verdict"] = mean
-        row["median_s_per_verdict"] = float(statistics.median(s))
+        row["mean_s_per_keypress"] = working / n
+        row["median_s_per_verdict"] = float(statistics.median(verdict_items))
         row["verdicts_per_hour"] = 3600.0 / mean if mean > 0 else None
         row["hours_per_1000_verdicts"] = mean * 1000.0 / 3600.0
-        row["status"] = "indicative" if n < MIN_INTERVALS_FOR_TAILS else "measured"
-        if n >= MIN_INTERVALS_FOR_TAILS:
-            row["p75_s_per_verdict"] = _percentile(s, 0.75)
-            row["p90_s_per_verdict"] = _percentile(s, 0.90)
+        row["status"] = "indicative" if n_items < MIN_INTERVALS_FOR_TAILS else "measured"
+        if n_items >= MIN_INTERVALS_FOR_TAILS:
+            row["p75_s_per_verdict"] = _percentile(verdict_items, 0.75)
+            row["p90_s_per_verdict"] = _percentile(verdict_items, 0.90)
     return row
 
 
@@ -288,6 +446,56 @@ def on_screen_times(adjudications: dict[str, dict], session_gap_s: float) -> dic
     return out
 
 
+def rekeys(presses: list[dict], intervals: list[dict], session_gap_s: float) -> dict:
+    """Keypresses on an item that already had an earlier keypress on the
+    timeline — re-keys as their own labour line. ``seconds`` is the
+    within-gap interval time those keypresses ended, already inside the
+    per-item figures, and ``seconds_by_kind`` splits it by what the key
+    did, judged against the PREVIOUS keypress on the item's timeline (not
+    the line's own ``prior``, which only knows what THAT panel held — a
+    second seat's first look at an item would otherwise read as "keyed
+    again after a clear"; code review 2026-10-20): ``refined`` is the
+    C → Up → digit CLASS PICK (same verdict, class or reason differs), not
+    a second look; ``changed`` verdict, ``cleared``, ``after_clear`` (the
+    previous key cleared it) and ``repeat`` (the same decision again) are
+    second looks. ⚠️ A LOWER BOUND on what a second look costs: the
+    interval ending at the re-key holds the scroll up and the look, but
+    the scroll back down lands on the next new item (measurement review
+    2026-10-20: 230 s printed against 310 s true on a probe with ten
+    scroll-backs)."""
+    prev: dict = {}
+    kind_of: dict = {}
+    for p in presses:
+        q = prev.get(p["id"])
+        if q is not None:
+            if not p["verdict"]:
+                kind = "cleared"
+            elif not q["verdict"]:
+                kind = "after_clear"
+            elif q["verdict"] != p["verdict"]:
+                kind = "changed"
+            elif (q.get("verdict_class"), q.get("rejection_reason")) != (
+                    p.get("verdict_class"), p.get("rejection_reason")):
+                kind = "refined"
+            else:
+                kind = "repeat"
+            kind_of[(p["id"], p["ts"].isoformat())] = kind
+        prev[p["id"]] = p
+    kinds = Counter(kind_of.values())
+    by_kind: Counter = Counter()
+    for iv in intervals:
+        k = kind_of.get((iv["to_id"], iv["to_utc"]))
+        if k is not None and iv["seconds"] <= session_gap_s:
+            by_kind[k] += iv["seconds"]
+    out = {"n": len(kind_of), "items": len({i for i, _ in kind_of}),
+           "seconds": float(sum(by_kind.values())), "seconds_by_kind": {}}
+    for k in ("changed", "refined", "cleared", "after_clear", "repeat"):
+        out[k] = kinds.get(k, 0)
+        out["seconds_by_kind"][k] = float(by_kind.get(k, 0.0))
+    out["second_look_seconds"] = float(sum(v for k, v in by_kind.items() if k != "refined"))
+    return out
+
+
 def verdicts_by_actor(adjudications: dict[str, dict]) -> list[dict]:
     """``[{"actor": str | None, "verdicts": n}, ...]``, most verdicts first;
     ``None`` is "no actor recorded" (every verdict before 2026-10-20)."""
@@ -306,24 +514,46 @@ def adjudication_throughput(
     *,
     session_gap_s: float = DEFAULT_SESSION_GAP_S,
     gaps: tuple = SENSITIVITY_GAPS_S,
+    keypress_log: Optional[dict] = None,
 ) -> dict:
-    """Pure: the full report as a dict. See the module docstring."""
-    td = timed_decisions(adjudications)
-    timed = td["timed"]
-    intervals, n_timelines = _intervals_per_actor(timed, adjudications)
-    head = rates_at_gap(intervals, session_gap_s, len(timed), n_timelines)
+    """Pure: the full report as a dict. See the module docstring.
+    ``keypress_log`` is :func:`tnv.keypress_log.read_keypress_log`'s result
+    (or ``None`` for a file measured from its records alone)."""
+    tk = timed_keypresses(adjudications, keypress_log)
+    presses = tk["keypresses"]
+    intervals, n_timelines = _intervals_per_actor(presses)
+    # An item is a verdict only if its LAST keypress holds one: a clear
+    # that is never keyed again cost time and produced nothing.
+    last: dict = {}
+    for p in presses:
+        last[p["id"]] = p["verdict"]
+    resolved = {i for i, v in last.items() if v}
+    head = rates_at_gap(intervals, session_gap_s, len(presses), n_timelines, resolved)
     table_gaps = list(gaps)
     if session_gap_s not in table_gaps:
         table_gaps.append(session_gap_s)
-    table = [rates_at_gap(intervals, g, len(timed), n_timelines) for g in sorted(table_gaps)]
+    table = [rates_at_gap(intervals, g, len(presses), n_timelines, resolved)
+             for g in sorted(table_gaps)]
     longest = sorted(intervals, key=lambda iv: iv["seconds"], reverse=True)[:LONGEST_LISTED]
+    log = keypress_log or {}
     return {
-        "verdicts_total": td["total"],
-        "verdicts_timed": len(timed),
-        "verdicts_untimed": td["untimed"],
-        "verdicts_excluded_shared_instant": td["excluded_shared_instant"],
-        "first_timed_utc": timed[0][0].isoformat() if timed else None,
-        "last_timed_utc": timed[-1][0].isoformat() if timed else None,
+        "verdicts_total": tk["total"],
+        "verdicts_timed": tk["verdicts_timed"],
+        "verdicts_untimed": tk["untimed"],
+        "verdicts_excluded_shared_instant": tk["excluded_shared_instant"],
+        "keypresses_timed": len(presses),
+        "keypresses_excluded_shared": tk["keypresses_excluded_shared"],
+        "keypress_log": {
+            "present": bool(log.get("present")),
+            "read_error": log.get("read_error"),
+            "keypresses": tk["log_keypresses"],
+            "malformed": int(log.get("malformed") or 0),
+            "unparsable": tk["log_unparsable"],
+            "duplicates": tk["log_duplicates"],
+        },
+        "rekeys": rekeys(presses, intervals, session_gap_s),
+        "first_timed_utc": presses[0]["ts"].isoformat() if presses else None,
+        "last_timed_utc": presses[-1]["ts"].isoformat() if presses else None,
         "headline": head,
         "gap_sensitivity": table,
         "longest_intervals": longest,
@@ -332,10 +562,11 @@ def adjudication_throughput(
         "actor_timelines": n_timelines,
         # Flattened headline figures, for callers that only want the number.
         **{k: head[k] for k in (
-            "session_gap_s", "n_intervals", "sessions", "working_seconds",
-            "mean_s_per_verdict", "median_s_per_verdict", "p75_s_per_verdict",
-            "p90_s_per_verdict", "verdicts_per_hour", "hours_per_1000_verdicts",
-            "status")},
+            "session_gap_s", "n_intervals", "n_items", "n_items_untimed", "n_unresolved",
+            "dropped_items", "sessions", "working_seconds",
+            "mean_s_per_verdict", "mean_s_per_keypress", "median_s_per_verdict",
+            "p75_s_per_verdict", "p90_s_per_verdict", "verdicts_per_hour",
+            "hours_per_1000_verdicts", "status")},
     }
 
 
@@ -362,6 +593,19 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
     L.append(f"  untimed (no keypress)     {report['verdicts_untimed']:>8,}"
              "   (decided before 2026-10-19, or not in the panel)")
     L.append(f"  excluded: shared instant  {report['verdicts_excluded_shared_instant']:>8,}")
+    kl = report.get("keypress_log") or {}
+    if kl.get("read_error"):
+        L.append(f"keypress log UNREADABLE     ({kl['read_error']}) — review_queue/keypresses.jsonl exists;"
+                 " the figures below are from the records alone, re-keys and clears unseen")
+    elif kl.get("present"):
+        L.append(f"keypresses in log           {kl['keypresses']:>8,}   (review_queue/keypresses.jsonl: every key,"
+                 f" re-keys and clears included; {kl['malformed']:,} malformed lines, {kl['unparsable']:,} unreadable"
+                 f" instants, {kl.get('duplicates', 0):,} duplicates)")
+    rk = report.get("rekeys") or {}
+    if rk.get("n"):
+        L.append(f"  keyed again               {rk['n']:>8,}   on {rk['items']:,} items: changed {rk['changed']:,}"
+                 f" · refined {rk['refined']:,} (class/reason added) · cleared {rk['cleared']:,}"
+                 f" · after clear {rk['after_clear']:,} · repeat {rk['repeat']:,}")
     by_actor = report.get("by_actor") or []
     if by_actor:
         L.append("by actor                    " + " · ".join(
@@ -370,17 +614,41 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         L.append(f"  keypress timelines        {report['actor_timelines']:>8,}   (one per actor; intervals pooled)")
     h = report["headline"]
     L.append(f"intervals within gap {_gap_label(h['session_gap_s']):>14}  {h['n_intervals']:>8,}"
-             f"   (the first item of each sitting is untimed)")
+             f"   on {h['n_items']:,} items with a verdict (the first item of each sitting is untimed,"
+             " re-keyed or not)")
+    if h.get("n_items_untimed"):
+        L.append(f"  sitting-start items keyed again  {h['n_items_untimed']:>3,}   "
+                 f"{_fmt(h['untimed_item_seconds'], ' s')} kept out: their first look is untimed")
+    if h.get("n_unresolved"):
+        L.append(f"  cleared, never keyed again {h['n_unresolved']:>7,}   "
+                 f"{_fmt(h['unresolved_seconds'], ' s')} in the working time, not among the verdicts")
+    if h.get("dropped_items"):
+        L.append(f"  items over the gap, summed {h['dropped_items']:>7,}   "
+                 f"{_fmt(h['dropped_item_seconds'] / 60.0, ' min')} dropped like a break (each key under"
+                 " the gap, the item not)")
     if h["status"] == "not_measurable":
         L.append("")
-        L.append(f"NOT MEASURABLE: fewer than {MIN_INTERVALS_FOR_RATES} timed intervals. "
+        L.append(f"NOT MEASURABLE: fewer than {MIN_INTERVALS_FOR_RATES} timed items with a verdict. "
                  "Adjudicate in the operator panel (keys C / R / U) and run this again. "
                  "decided_at_utc is a save time and is deliberately not used.")
         return "\n".join(L)
     L.append("")
-    tag = "   ⚠️ INDICATIVE ONLY (fewer than %d intervals)" % MIN_INTERVALS_FOR_TAILS \
+    tag = "   ⚠️ INDICATIVE ONLY (fewer than %d items)" % MIN_INTERVALS_FOR_TAILS \
         if h["status"] == "indicative" else ""
-    L.append(f"MEAN seconds per verdict    {_fmt(h['mean_s_per_verdict']):>8}   ← use this for cost{tag}")
+    L.append(f"MEAN seconds per verdict    {_fmt(h['mean_s_per_verdict']):>8}   ← use this for cost{tag}"
+             "   (per ITEM: all of an item's keypresses summed)")
+    if rk.get("n"):
+        sk = rk["seconds_by_kind"]
+        share = 100.0 * rk["second_look_seconds"] / h["working_seconds"] if h["working_seconds"] else 0.0
+        L.append(f"  of which second looks     {_fmt(rk['second_look_seconds'] / 60.0, ' min'):>12}   "
+                 f"(≥ {share:.0f} % of working time, a lower bound — the scroll back down lands on the next item;"
+                 f" changed {_fmt(sk['changed'], ' s')} · cleared {_fmt(sk['cleared'], ' s')}"
+                 f" · after clear {_fmt(sk['after_clear'], ' s')} · repeat {_fmt(sk['repeat'], ' s')})")
+        L.append(f"  of which class picks      {_fmt(sk['refined'] / 60.0, ' min'):>12}   "
+                 "(the Up-and-digit after a C: not a second look, inside the item figures)")
+    if h.get("mean_s_per_keypress") is not None and h["n_intervals"] != h["n_items"]:
+        L.append(f"mean seconds per KEYPRESS   {_fmt(h['mean_s_per_keypress']):>8}   ({h['n_intervals']:,} keypresses on"
+                 f" {h['n_items']:,} items; C → digit is two keys on one item — NOT for costing)")
     L.append(f"hours per 1,000 verdicts    {_fmt(h['hours_per_1000_verdicts'], digits=2):>8}")
     if queue_size:
         hrs = h["mean_s_per_verdict"] * queue_size / 3600.0
@@ -410,9 +678,9 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         L.append("on-screen before the key    none recorded   (on_screen_s is written with verdicts keyed from 2026-10-20)")
     L.append("")
     L.append("Sensitivity to the session gap (the gap cannot tell a consultation from a break):")
-    L.append(f"  {'gap':>16} {'n':>6} {'mean s':>8} {'median s':>9} {'verdicts/h':>11} {'h/1000':>8} {'dropped':>8} {'dropped min':>12}")
+    L.append(f"  {'gap':>16} {'n':>6} {'items':>6} {'mean s':>8} {'median s':>9} {'verdicts/h':>11} {'h/1000':>8} {'dropped':>8} {'dropped min':>12}")
     for row in report["gap_sensitivity"]:
-        L.append(f"  {_gap_label(row['session_gap_s']):>16} {row['n_intervals']:>6,} "
+        L.append(f"  {_gap_label(row['session_gap_s']):>16} {row['n_intervals']:>6,} {row['n_items']:>6,} "
                  f"{_fmt(row['mean_s_per_verdict']):>8} {_fmt(row['median_s_per_verdict']):>9} "
                  f"{_fmt(row['verdicts_per_hour']):>11} {_fmt(row['hours_per_1000_verdicts'], digits=2):>8} "
                  f"{row['dropped_intervals']:>8,} {_fmt(row['dropped_seconds'] / 60.0):>12}")
@@ -441,7 +709,8 @@ def _queue_size(site_dir: Path) -> Optional[int]:
 def cli(argv: Optional[list] = None) -> int:
     ap = argparse.ArgumentParser(
         prog="python -m tnv adjudication-throughput",
-        description="Seconds per human verdict, from keyed_at_utc in review_queue/adjudications.json.",
+        description="Seconds per human verdict, from keyed_at_utc in review_queue/adjudications.json "
+                    "and every keypress in review_queue/keypresses.jsonl.",
     )
     ap.add_argument("site_dir", type=Path)
     ap.add_argument("--session-gap-s", type=float, default=DEFAULT_SESSION_GAP_S,
@@ -460,7 +729,8 @@ def cli(argv: Optional[list] = None) -> int:
     adjudications = load_adjudications(args.site_dir)
     header = _read_json(path)
     label = (header.get("site_short_id") if isinstance(header, dict) else None) or args.site_dir.name
-    report = adjudication_throughput(adjudications, session_gap_s=args.session_gap_s)
+    report = adjudication_throughput(adjudications, session_gap_s=args.session_gap_s,
+                                     keypress_log=read_keypress_log(args.site_dir))
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:
@@ -468,6 +738,11 @@ def cli(argv: Optional[list] = None) -> int:
                             queue_size=_queue_size(args.site_dir)))
     # Exit 1 when there is nothing to measure, so a script cannot read silence
     # as a result.
+    # ...and an unreadable keypress log is not a result either: the figures
+    # printed are records-only semantics, which a script must not take as
+    # the log's.
+    if report["keypress_log"].get("read_error"):
+        return 1
     return 0 if report["status"] != "not_measurable" else 1
 
 
