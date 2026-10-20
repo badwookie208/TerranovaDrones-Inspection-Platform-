@@ -811,3 +811,114 @@ def test_pressing_the_key_an_item_already_has_appends_nothing(qtbot, tmp_path, m
     panel._items_list.setCurrentRow(0)
     panel._apply_verdict("confirmed")               # same again: no clock read, no line
     assert len(_log_lines(tmp_path)) == 1
+
+
+# ---------------------------------------------------------------------------
+# One letter rejects WITH the reason (G / F / S / E / O)
+# ---------------------------------------------------------------------------
+
+from terranova_operator.screens.pipeline_panels.review_adjudication import _REASON_KEYS  # noqa: E402
+from tnv.review_queue import REJECTION_REASONS  # noqa: E402
+
+
+def _press(panel, key: str) -> None:
+    """The panel's OWN binding, not a method call."""
+    from PySide6.QtGui import QShortcut
+
+    matches = [s for s in panel.findChildren(QShortcut) if s.key().toString() == key]
+    assert len(matches) == 1, (key, len(matches))
+    matches[0].activated.emit()
+
+
+@pytest.mark.parametrize("reason", REJECTION_REASONS)
+def test_a_reason_key_rejects_with_that_reason_in_one_keypress_and_advances(
+    qtbot, tmp_path, monkeypatch, reason,
+):
+    """🔴 Before this a reason cost R → Up → mouse on the combo, and 541 of
+    988 rejects on block 087 carry none. One key: the record holds the
+    reason, ONE keypress is logged (no refinement, no revisit), and the
+    operator is on the next item."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(5)])
+    _pin_clock(monkeypatch, [_t(5)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    _press(panel, _REASON_KEYS[reason])
+    assert panel.pending()["d0"] == {"verdict": "rejected", "verdict_class": None,
+                                     "rejection_reason": reason}
+    assert panel.current_detection_id() == "d1"
+    lines = _log_lines(tmp_path)
+    assert len(lines) == 1 and lines[0]["rejection_reason"] == reason and lines[0]["prior"] is None
+    assert panel.save() is not None
+    from tnv.review_queue import load_adjudications
+    assert load_adjudications(_site(tmp_path))["d0"]["rejection_reason"] == reason
+
+
+def test_every_rejection_reason_has_a_key_and_the_legend_names_each(qtbot, tmp_path):
+    """The vocabulary is the gates' own (`REJECTION_REASONS`); a reason added
+    there without a key here is a decision someone must make, not a silent
+    combo-only reason. And the legend must name the keys, or nobody uses them."""
+    assert set(_REASON_KEYS) == set(REJECTION_REASONS)
+    assert len(set(_REASON_KEYS.values())) == len(_REASON_KEYS)
+    assert not set(_REASON_KEYS.values()) & set(_VERDICT_KEYS.values())
+    panel = _panel(qtbot, tmp_path)
+    legend = panel._keys_label.text()
+    for reason, key in _REASON_KEYS.items():
+        assert f"[{key}] {reason}" in legend
+    assert "Reject because:" in legend
+
+
+def test_a_reason_key_with_nothing_selected_is_a_no_op(qtbot, tmp_path):
+    panel = _panel(qtbot, tmp_path)
+    panel._items_list.setCurrentRow(-1)
+    _press(panel, "G")
+    assert panel.pending() == {} and not panel.has_unsaved_adjudications()
+
+
+def test_a_reason_key_on_a_bare_reject_refines_it_and_the_stats_line_says_so(
+    qtbot, tmp_path, monkeypatch,
+):
+    """R then the reason: a new decision (new keypress, kind refined in the
+    log), not a second reject. The stats line moves the item from "rejected
+    w/o reason" to "because: shadow 1"."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(8), _t(9)])
+    _pin_clock(monkeypatch, [_t(5), _t(9)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    _press(panel, "R")
+    assert "1 rejected w/o reason" in panel._stats_label.text()
+    panel._items_list.setCurrentRow(0)
+    _press(panel, "S")
+    assert panel.pending()["d0"]["rejection_reason"] == "shadow"
+    assert panel.current_detection_id() == "d1"
+    text = panel._stats_label.text()
+    assert "because: shadow 1" in text and "w/o reason" not in text
+    lines = _log_lines(tmp_path)
+    assert [(l["keyed_at_utc"], l.get("rejection_reason"), l["prior"]) for l in lines] == [
+        (_t(5), None, None),
+        (_t(9), "shadow", {"verdict": "rejected", "verdict_class": None}),
+    ]
+
+
+def test_a_reason_key_replaces_a_confirmation_and_drops_its_class(qtbot, tmp_path):
+    """Changing your mind from confirmed to rejected-because must not leave
+    the class on the record — the same rule `set_verdict` already enforces."""
+    panel = _panel(qtbot, tmp_path)
+    _press(panel, "C")
+    panel._items_list.setCurrentRow(0)
+    _press(panel, "1")
+    assert panel.pending()["d0"]["verdict_class"]
+    panel._items_list.setCurrentRow(0)
+    _press(panel, "E")
+    assert panel.pending()["d0"] == {"verdict": "rejected", "verdict_class": None,
+                                     "rejection_reason": "edge"}
+
+
+def test_pressing_the_reason_an_item_already_has_changes_nothing(qtbot, tmp_path, monkeypatch):
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(8), _t(9)])   # the key still advances
+    _pin_clock(monkeypatch, [_t(5)])                # a second instant would be an error
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    _press(panel, "G")
+    panel._items_list.setCurrentRow(0)
+    _press(panel, "G")
+    assert len(_log_lines(tmp_path)) == 1 and panel.current_detection_id() == "d1"

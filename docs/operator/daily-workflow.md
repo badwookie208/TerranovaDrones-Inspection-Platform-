@@ -389,10 +389,14 @@ to `<site_dir>/review_queue/queue.json`, ranked by ΔT.
 the left rail. The panel lists the flagged detections, best candidate
 first; each shows its thermal + RGB crops and the pipeline's guess.
 Keep your hands on the keyboard: **C** confirms, **R** rejects, **U**
-marks unsure, and each key moves you to the next item. **Backspace**
-clears the current verdict without moving. For a confirmed defect pick
-the **IEC class**. **Ctrl+S** (or **Save adjudications**) writes the file;
-leaving the panel saves too.
+marks unsure, and each key moves you to the next item. To reject *and
+say why* in one key, press the reason instead of R: **G** ground, **F**
+reflection, **S** shadow, **E** edge, **O** other. The reason is the
+hard-negative label the detector's gates learn from, so prefer a reason
+key to a bare R; the stats line counts rejections made without one.
+**Backspace** clears the current verdict without moving. For a confirmed
+defect pick the **IEC class**. **Ctrl+S** (or **Save adjudications**)
+writes the file; leaving the panel saves too.
 
 The instant you press each key is recorded with that verdict (pressing
 the key an item already has changes nothing and records nothing), and so
