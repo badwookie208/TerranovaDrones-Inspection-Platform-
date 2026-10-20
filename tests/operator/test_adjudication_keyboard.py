@@ -733,9 +733,10 @@ def test_a_backspace_clear_is_a_keypress_in_the_log_and_not_in_the_record(
 ):
     """Backspace on a decided item: the look behind it cost time, and the
     record forgets the item entirely. The log keeps the clear (verdict
-    null, `prior` the decision it undid, no screen facts — the item was
-    not keyed on screen, it was un-keyed). Backspace on an item holding
-    nothing is not a keypress and appends nothing — and reads no clock."""
+    null, `prior` the decision it undid, and the look measured as a
+    verdict's would be: first shown at 0 s, 5 s before the first key + 2 s
+    since coming back at 7 s). Backspace on an item holding nothing is not
+    a keypress and appends nothing — and reads no clock."""
     from tnv.review_queue import load_adjudications
 
     _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(7)])
@@ -750,7 +751,7 @@ def test_a_backspace_clear_is_a_keypress_in_the_log_and_not_in_the_record(
         (_t(5), "unsure", None),
         (_t(9), None, {"verdict": "unsure", "verdict_class": None}),
     ]
-    assert "shown_at_utc" not in lines[1] and "on_screen_s" not in lines[1]
+    assert (lines[1]["shown_at_utc"], lines[1]["on_screen_s"]) == (_t(0), 7.0)
     assert panel.save() is not None
     assert "d0" not in load_adjudications(_site(tmp_path))
     panel._apply_verdict(None)                      # nothing to clear: no line, no clock read

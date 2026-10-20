@@ -103,28 +103,34 @@ def append_keypress(site_dir: str | Path, entry: dict) -> Path:
 
 
 def read_keypress_log(site_dir: str | Path) -> dict:
-    """``{"entries": [dict, ...] in file order, "malformed": n, "present": bool}``.
+    """``{"entries": [dict, ...] in file order, "malformed": n, "present": bool,
+    "read_error": str | None}``.
 
     An entry is any JSON object with a string ``keyed_at_utc`` and a string
-    ``detection_id``; anything else on a line (a torn line, a number, an
-    object missing either) is counted in ``malformed`` and skipped. Never
-    raises: an unreadable file reads as absent, with a warning in the log."""
+    ``detection_id``; anything else on a line (a torn line, bytes that are
+    not UTF-8, a number, an object missing either) is counted in
+    ``malformed`` and skipped — decoded LINE BY LINE, so one bad byte costs
+    one line, not the file. Never raises: a file that exists but cannot be
+    read (a directory, a permission error) is ``present`` with
+    ``read_error`` naming why, so the report can say so instead of reading
+    it as "never written" (silent-failure review 2026-10-20)."""
     path = keypress_log_path(site_dir)
-    out = {"entries": [], "malformed": 0, "present": False}
-    if not path.is_file():
-        return out
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        logger.warning("could not read keypress log %s", path, exc_info=True)
+    out: dict = {"entries": [], "malformed": 0, "present": False, "read_error": None}
+    if not path.exists():
         return out
     out["present"] = True
-    for raw in text.splitlines():
-        if not raw.strip():
+    try:
+        data = path.read_bytes()
+    except OSError as exc:
+        logger.warning("could not read keypress log %s", path, exc_info=True)
+        out["read_error"] = f"{type(exc).__name__}: {exc}"
+        return out
+    for raw_bytes in data.splitlines():
+        if not raw_bytes.strip():
             continue
         try:
-            obj = json.loads(raw)
-        except ValueError:
+            obj = json.loads(raw_bytes.decode("utf-8"))
+        except (UnicodeDecodeError, ValueError):
             out["malformed"] += 1
             continue
         if (not isinstance(obj, dict)

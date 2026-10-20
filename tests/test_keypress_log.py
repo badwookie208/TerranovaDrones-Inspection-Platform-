@@ -74,7 +74,29 @@ def test_read_round_trips_what_append_wrote(tmp_path):
 
 
 def test_read_of_a_missing_file_is_no_keypresses_not_an_error(tmp_path):
-    assert read_keypress_log(tmp_path) == {"entries": [], "malformed": 0, "present": False}
+    assert read_keypress_log(tmp_path) == {"entries": [], "malformed": 0, "present": False,
+                                           "read_error": None}
+
+
+def test_a_line_that_is_not_utf8_costs_one_line_not_the_file(tmp_path):
+    """`append_keypress` writes `ensure_ascii=False`; a torn multibyte
+    character after a power loss must not make every other keypress
+    vanish (silent-failure review 2026-10-20: the whole log read as
+    "never written")."""
+    p = keypress_log_path(tmp_path)
+    p.parent.mkdir()
+    good = json.dumps(_entry(), ensure_ascii=False).encode("utf-8")
+    p.write_bytes(good + b"\n" + b'{"keyed_at_utc": "t", "detection_id": "x", "actor": "\xff\xfe"}\n' + good + b"\n")
+    r = read_keypress_log(tmp_path)
+    assert r["present"] and r["read_error"] is None
+    assert r["malformed"] == 1 and len(r["entries"]) == 2
+
+
+def test_a_log_that_exists_but_cannot_be_read_says_so_instead_of_reading_as_never_written(tmp_path):
+    keypress_log_path(tmp_path).mkdir(parents=True)          # a directory where the file goes
+    r = read_keypress_log(tmp_path)
+    assert r["present"] is True and r["entries"] == [] and r["malformed"] == 0
+    assert r["read_error"] and "Error" in r["read_error"]
 
 
 def test_read_skips_and_counts_malformed_lines_including_a_torn_last_line(tmp_path):

@@ -462,8 +462,9 @@ def test_the_re_keyed_first_pass_is_not_lost_and_the_next_item_is_not_doubled():
     assert r["keypresses_timed"] == 13 and r["n_intervals"] == 11 and r["n_items"] == 11
     assert r["mean_s_per_verdict"] == 10.0 and r["working_seconds"] == 110.0
     assert r["headline"]["dropped_intervals"] == 1 and r["headline"]["dropped_seconds"] == 390.0
-    assert r["rekeys"] == {"n": 1, "items": 1, "seconds": 0.0, "changed": 1, "refined": 0,
-                           "cleared": 0, "after_clear": 0, "repeat": 0, "unknown": 0}
+    assert {k: v for k, v in r["rekeys"].items() if k not in ("seconds_by_kind", "second_look_seconds")} == {
+        "n": 1, "items": 1, "seconds": 0.0, "changed": 1, "refined": 0,
+        "cleared": 0, "after_clear": 0, "repeat": 0}
     text = format_report(r)
     assert "keyed again" in text and "on 1 items: changed 1" in text
 
@@ -485,48 +486,177 @@ def test_the_c_then_digit_class_pick_is_two_keypresses_summed_into_one_item():
                      "keyed_at_utc": (t0 + timedelta(seconds=i * 10.0 + 4.0)).isoformat()}
            for i in range(12)}
     r = adjudication_throughput(adj, keypress_log=log)
-    assert r["keypresses_timed"] == 24 and r["n_intervals"] == 23 and r["n_items"] == 12
-    # d0: digit 4 s after its C (the C is the sitting's first key); d1..d11: 6 + 4 = 10 s each
-    assert r["working_seconds"] == 114.0
-    assert r["mean_s_per_verdict"] == pytest.approx(114.0 / 12)
-    assert r["mean_s_per_keypress"] == pytest.approx(114.0 / 23)
+    # d0's C starts the sitting, so d0 stays UNTIMED even though its digit
+    # 4 s later has an interval — else d0 would enter at the class-pick
+    # time alone (measurement review). d1..d11: 6 + 4 = 10 s each.
+    assert r["keypresses_timed"] == 24 and r["n_intervals"] == 22 and r["n_items"] == 11
+    assert r["n_items_untimed"] == 1 and r["headline"]["untimed_item_seconds"] == 4.0
+    assert r["working_seconds"] == 110.0
+    assert r["mean_s_per_verdict"] == 10.0
+    assert r["mean_s_per_keypress"] == pytest.approx(110.0 / 22)
     assert r["median_s_per_verdict"] == 10.0
-    assert r["status"] == "indicative"                      # 12 items, not 23 intervals
-    assert r["rekeys"] == {"n": 12, "items": 12, "seconds": 48.0, "changed": 0, "refined": 12,
-                           "cleared": 0, "after_clear": 0, "repeat": 0, "unknown": 0}
+    assert r["status"] == "indicative"                      # 11 items, not 22 intervals
+    assert "sitting-start items keyed again    1   4.0 s kept out" in format_report(r)
+    assert r["rekeys"]["n"] == 12 and r["rekeys"]["refined"] == 12 and r["rekeys"]["seconds"] == 48.0
+    # A class pick is NOT a second look (measurement review: 40 % C → digit
+    # read as "20.6 % second looks" on a probe with no second look at all).
+    assert r["rekeys"]["seconds_by_kind"]["refined"] == 48.0 and r["rekeys"]["second_look_seconds"] == 0.0
     text = format_report(r)
     assert "per ITEM: all of an item's keypresses summed" in text
-    assert "mean seconds per KEYPRESS" in text and "23 keypresses on 12 items" in text
+    assert "mean seconds per KEYPRESS" in text and "22 keypresses on 11 items" in text
     assert "refined 12 (class/reason added)" in text
-    assert "of which second looks" in text and "(42 % of working time" in text
+    assert "of which second looks" in text and "0.0 min   (≥ 0 % of working time, a lower bound" in text
+    assert "of which class picks" in text and "0.8 min   (the Up-and-digit after a C" in text
 
 
-def test_a_cleared_item_is_an_item_keyed_not_a_verdict():
-    """Backspace on d3 at 35 s: the look cost 5 s (30 → 35), on the
+def test_a_cleared_item_never_keyed_again_costs_time_but_is_not_a_verdict():
+    """Backspace on d3 at 35 s: the look cost 15 s (20 → 30 → 35), on the
     timeline as d3's; d4's interval starts at the clear. d3 is not in the
-    record at all, and still costs what it cost."""
+    record and produced no verdict: its time stays in the working seconds
+    and it leaves the denominator — else "hours per 1,000 verdicts" read
+    low by the share of items cleared (measurement review: 4 % cleared,
+    4 % low)."""
     presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
     presses.insert(4, (35.0, "d3", None, {"verdict": "confirmed", "verdict_class": None}))
     adj = _seated(_regular(12))
     del adj["d3"]
     r = adjudication_throughput(adj, keypress_log=_log(*presses))
-    assert r["verdicts_total"] == 11 and r["keypresses_timed"] == 13 and r["n_items"] == 11
-    # d3: 10 + 5; d4: 5; the other nine 10 each
-    assert r["working_seconds"] == 110.0 and r["mean_s_per_verdict"] == 10.0
+    assert r["verdicts_total"] == 11 and r["keypresses_timed"] == 13
+    assert r["n_items"] == 10 and r["n_unresolved"] == 1
+    assert r["headline"]["unresolved_seconds"] == 15.0
+    # d3: 10 + 5; d4: 5; the other nine 10 each = 110 s over TEN verdicts
+    assert r["working_seconds"] == 110.0 and r["mean_s_per_verdict"] == 11.0
     assert r["rekeys"]["cleared"] == 1 and r["rekeys"]["seconds"] == 5.0
-    assert "cleared 1" in format_report(r)
+    assert r["rekeys"]["second_look_seconds"] == 5.0
+    text = format_report(r)
+    assert "cleared 1" in text and "cleared, never keyed again       1   15.0 s in the working time" in text
 
 
-def test_keyed_again_after_a_clear_and_a_record_only_re_key_are_named_as_such():
+def test_a_cleared_item_keyed_again_is_one_verdict_with_all_its_time():
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
+    presses += [(120.0, "d3", None, {"verdict": "confirmed", "verdict_class": None}),
+                (130.0, "d3", "rejected", None)]
+    adj = _seated(_regular(12))
+    adj["d3"]["verdict"] = "rejected"
+    adj["d3"]["keyed_at_utc"] = (datetime.fromisoformat(T0) + timedelta(seconds=130)).isoformat()
+    r = adjudication_throughput(adj, keypress_log=_log(*presses))
+    assert r["n_items"] == 11 and r["n_unresolved"] == 0
+    # d3: 10 + 10 (the clear) + 10 (the re-key) = 30; ten others 10 each
+    assert r["working_seconds"] == 130.0 and r["mean_s_per_verdict"] == pytest.approx(130.0 / 11)
+
+
+def test_an_item_whose_summed_time_exceeds_the_gap_is_dropped_like_a_break():
+    """Before the log a C, a 300 s wait and the digit were ONE interval of
+    310 s on the record and dropped as a break. The log shows two pieces,
+    10 s and 300 s, each within the gap; keeping them would turn a break
+    into 310 s of labour on one item (measurement review: 10.0 → 18.7)."""
+    t0 = datetime.fromisoformat(T0)
+    presses = [(0.0, "d0", "confirmed", None), (10.0, "d1", "confirmed", None),
+               (20.0, "d2", "confirmed", None),
+               (320.0, "d2", "confirmed", {"verdict": "confirmed", "verdict_class": None}),
+               (330.0, "d3", "confirmed", None)]
+    presses += [(330.0 + (i - 3) * 10.0, f"d{i}", "confirmed", None) for i in range(4, 16)]
+    log = _log(*presses)
+    log["entries"][3]["verdict_class"] = "hotspot"
+    adj = {f"d{i}": {"verdict": "confirmed", "actor": "operator:a",
+                     "keyed_at_utc": (t0 + timedelta(seconds=s)).isoformat()}
+           for i, s in [(0, 0.0), (1, 10.0), (2, 320.0), (3, 330.0)]
+           + [(i, 330.0 + (i - 3) * 10.0) for i in range(4, 16)]}
+    without = adjudication_throughput(adj)
+    assert without["headline"]["dropped_intervals"] == 1 and without["mean_s_per_verdict"] == 10.0
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["headline"]["dropped_intervals"] == 0                 # every key within 300 s
+    assert r["dropped_items"] == 1 and r["headline"]["dropped_item_seconds"] == 310.0
+    assert r["mean_s_per_verdict"] == 10.0 and r["n_items"] == 14  # d2 out, like the break it was
+    text = format_report(r)
+    assert "items over the gap, summed       1   5.2 min dropped like a break" in text
+
+
+def test_re_key_kinds_are_judged_against_the_previous_keypress_on_the_timeline():
+    """Not against the line's own `prior`: that only knows what THAT panel
+    held. A second seat's first look at an item (prior null) is a changed
+    or repeated verdict, never "after a clear" (code review 2026-10-20);
+    a re-key known only from its record is classified the same way."""
     presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
     presses += [(120.0, "d2", None, {"verdict": "confirmed", "verdict_class": None}),
-                (130.0, "d2", "rejected", None)]                # from nothing: after a clear
+                (130.0, "d2", "rejected", None),                 # after the clear
+                (140.0, "d4", "rejected", None),                 # prior unknown to this panel: changed
+                (150.0, "d5", "confirmed", None)]                # prior unknown: the same again
+    log = _log(*presses)
     adj = _seated(_regular(12))
     t0 = datetime.fromisoformat(T0)
-    adj["d7"]["keyed_at_utc"] = (t0 + timedelta(seconds=140)).isoformat()   # re-keyed, NOT logged
-    r = adjudication_throughput(adj, keypress_log=_log(*presses))
-    assert r["rekeys"]["after_clear"] == 1 and r["rekeys"]["cleared"] == 1
-    assert r["rekeys"]["unknown"] == 1 and r["rekeys"]["n"] == 3
+    adj["d7"]["keyed_at_utc"] = (t0 + timedelta(seconds=160)).isoformat()   # re-keyed, NOT logged
+    adj["d7"]["verdict_class"] = "hotspot"                                    # ...a class pick
+    r = adjudication_throughput(adj, keypress_log=log)
+    rk = r["rekeys"]
+    assert (rk["cleared"], rk["after_clear"], rk["changed"], rk["repeat"], rk["refined"]) == (1, 1, 1, 1, 1)
+    assert rk["n"] == 5 and "unknown" not in rk
+    assert rk["second_look_seconds"] == 10.0 + 10.0 + 10.0 + 10.0 and rk["seconds_by_kind"]["refined"] == 10.0
+
+
+def test_an_exact_duplicate_log_line_is_one_keypress_not_a_shared_instant():
+    """A concatenated or restored log can hold a line twice. Two keys
+    cannot share a microsecond, but one key written twice did not."""
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(12)]
+    log = _log(*presses)
+    log["entries"].append(dict(log["entries"][5]))
+    adj = _seated(_regular(12))
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["keypress_log"]["duplicates"] == 1 and r["keypress_log"]["keypresses"] == 12
+    assert r["keypresses_timed"] == 12 and r["verdicts_timed"] == 12
+    assert r["keypresses_excluded_shared"] == 0 and r["mean_s_per_verdict"] == 10.0
+
+
+def test_a_record_and_a_log_line_at_the_same_instant_with_different_ids_are_a_shared_instant():
+    """Dedup is on (id, instant) — on the instant alone the record would be
+    dropped silently and the log line kept as timed."""
+    t0 = datetime.fromisoformat(T0)
+    adj = {"dA": {"verdict": "confirmed", "keyed_at_utc": (t0 + timedelta(seconds=50)).isoformat()}}
+    r = adjudication_throughput(adj, keypress_log=_log((50.0, "dB", "confirmed", None), actor=None))
+    assert r["keypresses_excluded_shared"] == 2 and r["verdicts_excluded_shared_instant"] == 1
+    assert r["keypresses_timed"] == 0 and r["verdicts_timed"] == 0
+
+
+def test_an_interval_belongs_to_the_item_its_keypress_ended_at():
+    """The stated basis of the per-item figures, pinned directly: ten
+    intervals all ending at one item are one item (no rate), not ten."""
+    from tnv.adjudication_throughput import rates_at_gap
+
+    t0 = datetime.fromisoformat(T0)
+    ivs = [{"seconds": 10.0, "from_id": f"f{i}", "to_id": "t",
+            "from_utc": (t0 + timedelta(seconds=20 * i)).isoformat(),
+            "to_utc": (t0 + timedelta(seconds=20 * i + 10)).isoformat(), "actor": None}
+           for i in range(10)]
+    row = rates_at_gap(ivs, 300.0, n_timed=20)
+    assert row["n_items"] == 1 and row["status"] == "not_measurable"
+    assert row["working_seconds"] == 100.0
+
+
+def test_the_tails_threshold_counts_items_too():
+    """20 items keyed C then digit = 40 presses, 39 intervals, 19 timed
+    items (the first stays untimed): indicative, tails withheld — an
+    interval count would print them as measured."""
+    presses = []
+    for i in range(20):
+        presses += [(i * 10.0, f"d{i}", "confirmed", None),
+                    (i * 10.0 + 4.0, f"d{i}", "confirmed", {"verdict": "confirmed", "verdict_class": None})]
+    log = _log(*presses)
+    for e in log["entries"][1::2]:
+        e["verdict_class"] = "hotspot"
+    r = adjudication_throughput({}, keypress_log=log)
+    assert r["n_intervals"] == 38 and r["n_items"] == 19
+    assert r["status"] == "indicative" and r["p75_s_per_verdict"] is None
+
+
+def test_cli_says_an_unreadable_log_out_loud_and_does_not_exit_0(tmp_path, capsys):
+    site = _site_with(tmp_path, _seated(_regular(12)))
+    (site / "review_queue" / "keypresses.jsonl").mkdir()
+    assert cli([str(site)]) == 1
+    out = capsys.readouterr().out
+    assert "keypress log UNREADABLE" in out and "from the records alone" in out
+    assert "MEAN seconds per verdict" in out                     # the records still print
+    assert cli([str(site), "--json"]) == 1
+    assert json.loads(capsys.readouterr().out)["keypress_log"]["read_error"]
 
 
 def test_log_bookkeeping_is_printed_and_a_malformed_line_is_counted_not_zeroed():
@@ -534,7 +664,8 @@ def test_log_bookkeeping_is_printed_and_a_malformed_line_is_counted_not_zeroed()
     log["malformed"] = 2
     log["entries"].append({"keyed_at_utc": "not a time", "detection_id": "x", "verdict": "unsure"})
     r = adjudication_throughput({}, keypress_log=log)
-    assert r["keypress_log"] == {"present": True, "keypresses": 12, "malformed": 2, "unparsable": 1}
+    assert r["keypress_log"] == {"present": True, "read_error": None, "keypresses": 12,
+                                 "malformed": 2, "unparsable": 1, "duplicates": 0}
     assert r["verdicts_total"] == 0 and r["keypresses_timed"] == 12
     assert r["mean_s_per_verdict"] == 10.0
     text = format_report(r)
@@ -544,7 +675,8 @@ def test_log_bookkeeping_is_printed_and_a_malformed_line_is_counted_not_zeroed()
 
 def test_without_a_log_the_report_is_unchanged_and_says_nothing_about_one():
     r = adjudication_throughput(_regular(12))
-    assert r["keypress_log"] == {"present": False, "keypresses": 0, "malformed": 0, "unparsable": 0}
+    assert r["keypress_log"] == {"present": False, "read_error": None, "keypresses": 0,
+                                 "malformed": 0, "unparsable": 0, "duplicates": 0}
     assert r["rekeys"]["n"] == 0
     text = format_report(r)
     assert "keypresses in log" not in text and "keyed again" not in text
@@ -567,9 +699,9 @@ def test_thin_data_thresholds_count_items_not_keypresses():
         presses += [(i * 10.0, f"d{i}", "confirmed", None),
                     (i * 10.0 + 4.0, f"d{i}", "confirmed", {"verdict": "confirmed", "verdict_class": None})]
     r = adjudication_throughput({}, keypress_log=_log(*presses))
-    assert r["n_intervals"] == 17 and r["n_items"] == 9
+    assert r["n_intervals"] == 16 and r["n_items"] == 8 and r["n_items_untimed"] == 1
     assert r["status"] == "not_measurable" and r["mean_s_per_verdict"] is None
-    assert "NOT MEASURABLE" in format_report(r)
+    assert "NOT MEASURABLE: fewer than 10 timed items with a verdict" in format_report(r)
 
 
 def test_log_keypresses_from_two_seats_form_two_timelines():

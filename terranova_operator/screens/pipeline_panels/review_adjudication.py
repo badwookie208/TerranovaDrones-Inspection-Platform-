@@ -732,9 +732,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             if prior is not None:
                 # Backspace on a decided item is a keypress with a look
                 # behind it. The record forgets it (there is nothing to
-                # save); the log keeps it, so the time stays on the
+                # save); the log keeps it — with the look, measured the
+                # same way as a verdict's — so the time stays on the
                 # timeline instead of landing on the next item.
-                self._log_keypress(detection_id, None, prior, _now_utc_iso())
+                keyed = _now_utc_iso()
+                shown = on_screen = None
+                if detection_id == self.current_detection_id() and self._current_shown_at:
+                    shown = self._first_shown_at.get(detection_id, self._current_shown_at)
+                    total = _add_seconds(self._dwell_s.get(detection_id, 0.0),
+                                         _seconds_between(self._current_shown_at, keyed))
+                    on_screen = None if total is None else round(total, 3)
+                self._log_keypress(detection_id, None, prior, keyed, shown, on_screen)
         else:
             rec = {
                 "verdict": verdict,
@@ -772,7 +780,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                                          _seconds_between(self._current_shown_at, keyed))
                     if total is not None:           # else: absent, never 0.0
                         self._keyed_on_screen_s[detection_id] = round(total, 3)
-                self._log_keypress(detection_id, rec, prior, keyed)
+                self._log_keypress(detection_id, rec, prior, keyed,
+                                   self._keyed_shown_at.get(detection_id),
+                                   self._keyed_on_screen_s.get(detection_id))
             self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
@@ -865,7 +875,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         return self._actor_cache
 
     def _log_keypress(self, detection_id: str, rec: Optional[dict],
-                      prior: Optional[dict], keyed: str) -> None:
+                      prior: Optional[dict], keyed: str,
+                      shown_at: Optional[str] = None,
+                      on_screen_s: Optional[float] = None) -> None:
         """Append this keypress to `review_queue/keypresses.jsonl` NOW —
         at the key, not at save. The record keeps one keypress per item and
         so forgets a re-key's first pass, the C before its digit and a
@@ -885,10 +897,10 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         if rec and "rejection_reason" in rec:
             line["rejection_reason"] = rec["rejection_reason"]
         line["prior"] = prior_of(prior)
-        if detection_id in self._keyed_shown_at:
-            line[SHOWN_AT_FIELD] = self._keyed_shown_at[detection_id]
-        if detection_id in self._keyed_on_screen_s:
-            line[ON_SCREEN_FIELD] = self._keyed_on_screen_s[detection_id]
+        if shown_at:
+            line[SHOWN_AT_FIELD] = shown_at
+        if on_screen_s is not None:                   # absent when unmeasurable, never 0.0
+            line[ON_SCREEN_FIELD] = on_screen_s
         line[ACTOR_FIELD] = self._actor()
         line["site_short_id"] = self._short_id
         try:
