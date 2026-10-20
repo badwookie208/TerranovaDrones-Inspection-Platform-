@@ -102,6 +102,33 @@ digit class pick ("refined") is NOT a second look and is printed apart
 from the changed / cleared / after-clear ones; the second-look share is
 a LOWER BOUND, since the scroll back down lands on the next new item.
 
+How sure is the mean? (from 2026-10-20) — a bootstrap band over SITTINGS
+-------------------------------------------------------------------------
+A single mean from one afternoon says nothing about the next one. The
+report prints a 95 % percentile-bootstrap band on the costing mean. The
+unit resampled is the SITTING (one actor's run between breaks) when there
+are at least 5 holding counted items: items inside a sitting are
+correlated — same queue region, same fatigue — and the 072 rank-spread
+plan deliberately makes sittings differ (29–58 % classify at the top,
+2–6 % further down), so a band over items would be too narrow exactly
+there. Below 5 sittings the band is resampled over items and printed with
+the word OPTIMISTIC and the sitting count, never silently; the owner's
+three-rank 072 sample will read that way until more sittings exist. A
+sitting ends at a REAL break — twice the gap and never under 15 minutes —
+not at every interval over the gap, else the long looks that drive cost
+would manufacture the clusters (measurement review 2026-10-20, probed).
+Even over sittings the band is ROUGH below 15 of them: a percentile
+bootstrap over 5 clusters covered ~80 % in the review's probes, ~88 % at
+10, with the misses mostly putting the true cost ABOVE the band; the
+report says so on the line. The band is deterministic (fixed seed), is
+printed beside "hours per 1,000 verdicts" with the same label, and the
+per-sitting means are printed beside it. It is a statement about sampling
+noise within the sittings timed, and nothing more: a rank-spread sample's
+pooled mean weights each rank by the items timed there, not by that
+rank's share of the queue (the top 100 of a 500-item sortie is a fifth of
+the queue and a third of a three-rank sample), so the mean is NOT the
+queue mean until it is re-weighted by rank.
+
 Who pressed the keys (from 2026-10-20)
 --------------------------------------
 ``actor`` (``operator:<git user.email or USERNAME>``) is counted per
@@ -191,7 +218,7 @@ def _percentile(sorted_values: list, q: float) -> float:
     n = len(sorted_values)
     if not n:
         raise ValueError("percentile of nothing")
-    k = max(1, min(n, math.ceil(q * n)))
+    k = max(1, min(n, math.ceil(round(q * n, 9))))   # 0.025 * 2000 is 50.00000000000004 in float
     return float(sorted_values[k - 1])
 
 
@@ -299,6 +326,91 @@ def _intervals_per_actor(presses: list[dict]) -> tuple:
     return pooled, len(by_actor)
 
 
+#: A sitting ends at a break of at least this long, whatever the gap.
+SITTING_BREAK_MIN_S = 900.0
+
+
+def sitting_break_s(session_gap_s: float) -> float:
+    """The shortest interval that ends a sitting: twice the session gap,
+    never under :data:`SITTING_BREAK_MIN_S`. Infinite when the gap is."""
+    return max(2.0 * session_gap_s, SITTING_BREAK_MIN_S)
+
+
+def item_times(intervals: list[dict], session_gap_s: float,
+               resolved: Optional[set] = None) -> dict:
+    """The per-item bookkeeping behind :func:`rates_at_gap`, shared with
+    :func:`bootstrap_ci`: which items count, with how many seconds, whether
+    they ended in a verdict, and which SITTING each belongs to.
+
+    A sitting is one actor's run of keypresses between REAL breaks: an
+    interval of at least :func:`sitting_break_s` — twice the gap, and never
+    under 15 minutes. Not every interval over the gap: a look of 400 s is
+    dropped from the timing like a break, but it does not end the sitting,
+    else the heavy looks that drive cost would manufacture the clusters the
+    band is resampled over (measurement review 2026-10-20: one such look
+    per rank turned the owner's three-rank sample into six "sittings" and
+    a band labelled fit to quote from). An item belongs to the sitting of
+    its first counted interval. Returns ``{"items": {id: {"seconds",
+    "verdict": bool, "sitting": (actor, k)}}, "n_intervals", "n_sittings"
+    (sittings holding at least one VERDICT item), "untimed_items": set,
+    "untimed_seconds", "over_items": {id: seconds}, "dropped": [seconds
+    over the gap]}``.
+    """
+    break_s = sitting_break_s(session_gap_s)
+    dropped = [iv["seconds"] for iv in intervals if iv["seconds"] > session_gap_s]
+    # Items whose FIRST keypress was untimed — it started a timeline, or it
+    # ended an interval over the gap. Their first look is unknown, so a
+    # later key on them (the digit after a C) must not time them.
+    first_utc: dict = {}
+    for iv in intervals:
+        for item, utc in ((iv["from_id"], iv["from_utc"]), (iv["to_id"], iv["to_utc"])):
+            if item not in first_utc or datetime.fromisoformat(utc) < datetime.fromisoformat(first_utc[item]):
+                first_utc[item] = utc
+    timed_first = {iv["to_id"] for iv in intervals
+                   if iv["seconds"] <= session_gap_s and iv["to_utc"] == first_utc[iv["to_id"]]}
+    starts = {item for item in first_utc if item not in timed_first}
+    # Sitting of each interval: per actor, in time order, a new sitting
+    # after every REAL break.
+    sitting_of: dict = {}
+    counter: dict = {}
+    for iv in sorted(intervals, key=lambda iv: (str(iv.get("actor")), datetime.fromisoformat(iv["from_utc"]))):
+        actor = iv.get("actor")
+        k = counter.get(actor, 0)
+        sitting_of[(iv["to_id"], iv["to_utc"])] = (actor, k)
+        if iv["seconds"] >= break_s:
+            counter[actor] = k + 1
+    items: dict = {}
+    n_per_item: dict = {}
+    untimed_items: set = set()
+    untimed_seconds = 0.0
+    for iv in intervals:
+        if iv["seconds"] > session_gap_s:
+            continue
+        if iv["to_id"] in starts:
+            untimed_items.add(iv["to_id"])
+            untimed_seconds += iv["seconds"]
+            continue
+        rec = items.setdefault(iv["to_id"], {"seconds": 0.0, "verdict": True,
+                                              "sitting": sitting_of[(iv["to_id"], iv["to_utc"])]})
+        rec["seconds"] += iv["seconds"]
+        n_per_item[iv["to_id"]] = n_per_item.get(iv["to_id"], 0) + 1
+    over_items = {i: r["seconds"] for i, r in items.items() if r["seconds"] > session_gap_s}
+    for i in over_items:
+        del items[i]
+    if resolved is not None:
+        for i, r in items.items():
+            r["verdict"] = i in resolved
+    return {
+        "items": items,
+        "n_intervals": sum(n_per_item[i] for i in items),
+        "n_sittings": len({r["sitting"] for r in items.values() if r["verdict"]}),
+        "untimed_items": untimed_items,
+        "untimed_seconds": float(untimed_seconds),
+        "over_items": over_items,
+        "dropped": dropped,
+    }
+
+
 def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
                  n_timelines: int = 1, resolved: Optional[set] = None) -> dict:
     """The figures at one session gap, PER ITEM — per VERDICT in the
@@ -341,51 +453,27 @@ def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
     ``None`` below :data:`MIN_INTERVALS_FOR_TAILS`. Never 0 from no data.
     ``n_timelines`` is the number of actors whose keypresses were timed
     separately; each starts a session of its own."""
-    within = [iv for iv in intervals if iv["seconds"] <= session_gap_s]
-    dropped = [iv["seconds"] for iv in intervals if iv["seconds"] > session_gap_s]
-    # Items whose FIRST keypress was untimed — it started a timeline, or it
-    # ended an interval over the gap. Their first look is unknown, so a
-    # later key on them (the digit after a C) must not time them.
-    first_utc: dict = {}
-    for iv in intervals:
-        for item, utc in ((iv["from_id"], iv["from_utc"]), (iv["to_id"], iv["to_utc"])):
-            if item not in first_utc or datetime.fromisoformat(utc) < datetime.fromisoformat(first_utc[item]):
-                first_utc[item] = utc
-    timed_first = {iv["to_id"] for iv in intervals
-                   if iv["seconds"] <= session_gap_s and iv["to_utc"] == first_utc[iv["to_id"]]}
-    starts = {item for item in first_utc if item not in timed_first}
-    per_item: dict[str, float] = {}
-    n_per_item: dict[str, int] = {}
-    untimed_items: set = set()
-    untimed_seconds = 0.0
-    for iv in within:
-        if iv["to_id"] in starts:
-            untimed_items.add(iv["to_id"])
-            untimed_seconds += iv["seconds"]
-            continue
-        per_item[iv["to_id"]] = per_item.get(iv["to_id"], 0.0) + iv["seconds"]
-        n_per_item[iv["to_id"]] = n_per_item.get(iv["to_id"], 0) + 1
-    over_items = {i: s for i, s in per_item.items() if s > session_gap_s}
-    for i in over_items:
-        del per_item[i]
-    unresolved = {i: s for i, s in per_item.items() if resolved is not None and i not in resolved}
-    verdict_items = sorted(s for i, s in per_item.items() if i not in unresolved)
-    n = sum(n_per_item[i] for i in per_item)
+    it = item_times(intervals, session_gap_s, resolved)
+    dropped = it["dropped"]
+    unresolved = {i: r["seconds"] for i, r in it["items"].items() if not r["verdict"]}
+    verdict_items = sorted(r["seconds"] for r in it["items"].values() if r["verdict"])
+    n = it["n_intervals"]
     n_items = len(verdict_items)
-    working = float(sum(per_item.values()))          # the unresolved clears' time included
+    working = float(sum(r["seconds"] for r in it["items"].values()))   # the unresolved clears' time included
     row = {
         "session_gap_s": session_gap_s,
         "n_intervals": n,
         "n_items": n_items,
-        "n_items_untimed": len(untimed_items),
-        "untimed_item_seconds": float(untimed_seconds),
+        "n_items_untimed": len(it["untimed_items"]),
+        "untimed_item_seconds": it["untimed_seconds"],
         "n_unresolved": len(unresolved),
         "unresolved_seconds": float(sum(unresolved.values())),
         "sessions": (max(1, n_timelines) + len(dropped)) if intervals else (max(1, n_timelines) if n_timed else 0),
+        "n_sittings": it["n_sittings"],
         "dropped_intervals": len(dropped),
         "dropped_seconds": float(sum(dropped)),
-        "dropped_items": len(over_items),
-        "dropped_item_seconds": float(sum(over_items.values())),
+        "dropped_items": len(it["over_items"]),
+        "dropped_item_seconds": float(sum(it["over_items"].values())),
         "working_seconds": working,
         "mean_s_per_verdict": None,
         "mean_s_per_keypress": None,
@@ -408,6 +496,96 @@ def rates_at_gap(intervals: list[dict], session_gap_s: float, n_timed: int = 0,
             row["p75_s_per_verdict"] = _percentile(verdict_items, 0.75)
             row["p90_s_per_verdict"] = _percentile(verdict_items, 0.90)
     return row
+
+
+#: Below this many sittings (holding a verdict item) the band is resampled
+#: over ITEMS instead, and labelled optimistic: items inside one sitting are
+#: correlated (same queue region, same fatigue), so an item-level band is
+#: too narrow whenever the sittings differ. Owner's choice, 2026-10-20.
+MIN_SITTINGS_FOR_CI = 5
+#: Below this many sittings the sittings band is printed as ROUGH: a
+#: percentile bootstrap over 5 clusters covered ~80 % in review probes
+#: (lognormal sitting effects, sd-log 0.35; 77 % at sd-log 0.6), ~88 % at
+#: 10, ~90 % at 15 —
+#: and the misses mostly put the true cost ABOVE the band.
+SITTINGS_FOR_FIRM_BAND = 15
+#: Resamples and the seed: the band is reproducible run to run.
+BOOTSTRAP_RESAMPLES = 2000
+BOOTSTRAP_SEED = 20261020
+CI_LEVEL = 0.95
+
+
+def bootstrap_ci(items: dict, *, resamples: int = BOOTSTRAP_RESAMPLES,
+                 seed: int = BOOTSTRAP_SEED, level: float = CI_LEVEL,
+                 min_sittings: int = MIN_SITTINGS_FOR_CI) -> dict:
+    """A percentile-bootstrap band on the costing mean (working seconds ÷
+    verdict items) from :func:`item_times`'s ``items``.
+
+    The unit resampled is the SITTING when there are at least
+    ``min_sittings`` holding counted items: sittings are drawn with
+    replacement, their seconds and verdict counts summed, the mean
+    recomputed. Below that, items are resampled instead — a band that
+    treats items as independent and is therefore OPTIMISTIC (too narrow)
+    whenever the sittings differ, which the 072 rank-spread sample is
+    designed to make them do; it is printed with that label and the
+    sitting count, never silently. A resample with no verdict item is
+    redrawn and counted. Deterministic for a given seed.
+
+    ⚠️ Even over sittings the band is ROUGH below
+    :data:`SITTINGS_FOR_FIRM_BAND` (coverage nearer 75–90 % than 95 % in
+    review probes) and ``status`` says so. And it is a statement about
+    sampling noise within the sittings timed: a rank-spread sample's
+    pooled mean weights each rank by the items timed there, not by the
+    rank's share of the queue, so it is NOT the queue mean — the
+    per-sitting means are returned so the reader can see the spread.
+
+    Returns ``{"basis": "sittings" | "items" | None, "n_sittings" (holding
+    a verdict item), "n_items", "low", "high", "level", "resamples",
+    "redrawn", "status": "sittings" | "rough" | "optimistic" |
+    "not_computable", "sittings": [{"mean_s", "verdicts", "seconds"}, ...]
+    in sitting order}``.
+    """
+    import random
+
+    n_items = sum(1 for r in items.values() if r["verdict"])
+    sittings: dict = {}
+    for r in items.values():
+        agg = sittings.setdefault(r["sitting"], [0.0, 0])
+        agg[0] += r["seconds"]
+        agg[1] += 1 if r["verdict"] else 0
+    per_sitting = [{"mean_s": (w / v if v else None), "verdicts": v, "seconds": w}
+                   for _, (w, v) in sorted(sittings.items(), key=lambda kv: (str(kv[0][0]), kv[0][1]))]
+    n_sittings = sum(1 for _, v in sittings.values() if v)
+    out = {"basis": None, "n_sittings": n_sittings, "n_items": n_items,
+           "low": None, "high": None, "level": level, "resamples": resamples,
+           "redrawn": 0, "status": "not_computable", "sittings": per_sitting}
+    if n_items == 0 or resamples < 1:
+        return out
+    if n_sittings >= min_sittings:
+        units = [tuple(v) for v in sittings.values()]
+        out["basis"] = "sittings"
+        out["status"] = "sittings" if n_sittings >= SITTINGS_FOR_FIRM_BAND else "rough"
+    else:
+        units = [(r["seconds"], 1 if r["verdict"] else 0) for r in items.values()]
+        out["basis"], out["status"] = "items", "optimistic"
+    rng = random.Random(seed)
+    means: list[float] = []
+    redrawn = 0
+    while len(means) < resamples:
+        draw = rng.choices(units, k=len(units))
+        v = sum(u[1] for u in draw)
+        if v == 0:
+            redrawn += 1
+            if redrawn > resamples:                   # cannot happen with a verdict item present
+                break
+            continue
+        means.append(sum(u[0] for u in draw) / v)
+    means.sort()
+    alpha = (1.0 - level) / 2.0
+    out["low"] = _percentile(means, alpha)
+    out["high"] = _percentile(means, 1.0 - alpha)
+    out["redrawn"] = redrawn
+    return out
 
 
 def on_screen_times(adjudications: dict[str, dict], session_gap_s: float) -> dict:
@@ -529,6 +707,8 @@ def adjudication_throughput(
         last[p["id"]] = p["verdict"]
     resolved = {i for i, v in last.items() if v}
     head = rates_at_gap(intervals, session_gap_s, len(presses), n_timelines, resolved)
+    ci = (bootstrap_ci(item_times(intervals, session_gap_s, resolved)["items"])
+          if head["status"] != "not_measurable" else None)
     table_gaps = list(gaps)
     if session_gap_s not in table_gaps:
         table_gaps.append(session_gap_s)
@@ -552,6 +732,7 @@ def adjudication_throughput(
             "duplicates": tk["log_duplicates"],
         },
         "rekeys": rekeys(presses, intervals, session_gap_s),
+        "ci": ci,
         "first_timed_utc": presses[0]["ts"].isoformat() if presses else None,
         "last_timed_utc": presses[-1]["ts"].isoformat() if presses else None,
         "headline": head,
@@ -563,7 +744,7 @@ def adjudication_throughput(
         # Flattened headline figures, for callers that only want the number.
         **{k: head[k] for k in (
             "session_gap_s", "n_intervals", "n_items", "n_items_untimed", "n_unresolved",
-            "dropped_items", "sessions", "working_seconds",
+            "dropped_items", "sessions", "n_sittings", "working_seconds",
             "mean_s_per_verdict", "mean_s_per_keypress", "median_s_per_verdict",
             "p75_s_per_verdict", "p90_s_per_verdict", "verdicts_per_hour",
             "hours_per_1000_verdicts", "status")},
@@ -649,7 +830,33 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
     if h.get("mean_s_per_keypress") is not None and h["n_intervals"] != h["n_items"]:
         L.append(f"mean seconds per KEYPRESS   {_fmt(h['mean_s_per_keypress']):>8}   ({h['n_intervals']:,} keypresses on"
                  f" {h['n_items']:,} items; C → digit is two keys on one item — NOT for costing)")
-    L.append(f"hours per 1,000 verdicts    {_fmt(h['hours_per_1000_verdicts'], digits=2):>8}")
+    ci = report.get("ci") or {}
+    band_tag = ""
+    if ci.get("low") is not None:
+        pct = int(round(ci["level"] * 100))
+        if ci["status"] == "sittings":
+            how = (f"bootstrap over {ci['n_sittings']:,} sittings, {ci['resamples']:,} resamples;"
+                   " the band to quote a range from")
+        elif ci["status"] == "rough":
+            how = (f"bootstrap over {ci['n_sittings']:,} sittings, {ci['resamples']:,} resamples — ROUGH below"
+                   f" {SITTINGS_FOR_FIRM_BAND}: real coverage nearer 75–90 % than {pct} %, misses mostly ABOVE the band")
+            band_tag = ", ROUGH"
+        else:
+            how = (f"bootstrap over {ci['n_items']:,} ITEMS — {ci['n_sittings']:,} sitting"
+                   f"{'s' if ci['n_sittings'] != 1 else ''} is too few to resample (needs {MIN_SITTINGS_FOR_CI});"
+                   " items inside a sitting are correlated, so this band is OPTIMISTIC")
+            band_tag = ", OPTIMISTIC"
+        L.append(f"  {pct} % band             {_fmt(ci['low']):>8} – {_fmt(ci['high'])} s   ({how})")
+        means = [s for s in ci.get("sittings") or [] if s["mean_s"] is not None]
+        if means:
+            L.append("  per sitting             " + " · ".join(
+                f"{_fmt(s['mean_s'], ' s')} ({s['verdicts']:,})" for s in means)
+                + "   (mean s per verdict, verdicts; a sitting ends at a break of"
+                f" {sitting_break_s(h['session_gap_s']) / 60.0:,.0f}+ min; a pooled mean weights each"
+                " rank by the items timed there, NOT by its share of the queue)")
+    L.append(f"hours per 1,000 verdicts    {_fmt(h['hours_per_1000_verdicts'], digits=2):>8}"
+             + (f"   (band {_fmt(ci['low'] * 1000.0 / 3600.0)} – {_fmt(ci['high'] * 1000.0 / 3600.0)}{band_tag})"
+                if ci.get("low") is not None else ""))
     if queue_size:
         hrs = h["mean_s_per_verdict"] * queue_size / 3600.0
         L.append(f"hours for this queue        {_fmt(hrs, digits=1):>8}   ({queue_size:,} items; first items and breaks NOT included)")

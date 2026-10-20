@@ -128,7 +128,17 @@ photographed 405 W.
   each with `prior`); the report sums an item's keypresses into that
   item — the costing mean is per ITEM, so it does not fall as the
   keyboard path doubles keypresses — and prints re-keys as their own
-  line. Still to do, the owner's step: time ~100 verdicts on 072
+  line. ✅ 2026-10-20 (evening) a 95 % bootstrap band on the mean,
+  over SITTINGS when ≥ 5 (else over items, printed as OPTIMISTIC with
+  the sitting count — the three-rank 072 sample will read so until more
+  sittings exist). A sitting ends at a REAL break (2× gap, ≥ 15 min), not
+  at every long look (review probe: one 400 s look per rank had turned 3
+  sittings into 6); below 15 sittings the band prints ROUGH (~80 % real
+  coverage at 5 in the probe, misses mostly ABOVE); per-sitting means are
+  printed. ⚠️ A rank-spread sample's pooled mean weights ranks by items
+  timed, NOT by queue share (top-100 = 1/5 of a sortie, 1/3 of the sample
+  ⇒ ~+16 % on the point estimate in the probe) — re-weight by rank before
+  quoting it as the queue mean (post-stratification not built). Still to do, the owner's step: time ~100 verdicts on 072
   **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
   ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
   queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499
