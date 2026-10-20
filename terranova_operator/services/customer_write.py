@@ -18,9 +18,7 @@ URL/path-safe and match folder name``).
 
 import copy
 import logging
-import os
 import re
-import subprocess
 import tomllib
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -29,6 +27,7 @@ from pathlib import Path
 import tomli_w
 
 from tnv.audit_log import emit_customer_event
+from terranova_operator.services.operator_actor import operator_actor
 from terranova_operator.services.customers import load_sites, sites_for_customer
 
 logger = logging.getLogger(__name__)
@@ -727,26 +726,10 @@ def _voltages_to_csv(raw) -> str:
 
 
 def _operator_actor(repo_root: Path) -> str:
-    """Return ``operator:<git-user.email-or-USERNAME>``.
-
-    Mirrors :func:`tnv.post_commit_hook._git_actor` so customer events
-    name the same actor a git commit would, when available. Falls back
-    to ``$env:USERNAME`` (or the POSIX ``USER``) and finally ``unknown``.
-    """
-    try:
-        result = subprocess.run(
-            ["git", "config", "user.email"],
-            capture_output=True,
-            text=True,
-            cwd=str(repo_root),
-            timeout=5,
-        )
-        if result.returncode == 0 and result.stdout.strip():
-            return f"operator:{result.stdout.strip()}"
-    except (OSError, subprocess.SubprocessError):
-        pass
-    username = os.environ.get("USERNAME") or os.environ.get("USER") or "unknown"
-    return f"operator:{username}"
+    """Return ``operator:<git-user.email-or-USERNAME>`` — see
+    :func:`terranova_operator.services.operator_actor.operator_actor`, the one
+    copy every operator-app writer names an actor with."""
+    return operator_actor(repo_root)
 
 
 _CUSTOMER_AUDIT_PATHS: tuple[tuple[str, ...], ...] = (

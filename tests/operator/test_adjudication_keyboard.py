@@ -403,3 +403,242 @@ def test_a_verdict_whose_flush_failed_keeps_its_instant_for_the_retry(
     monkeypatch.setattr(mod, "save_adjudications", real_save)
     assert panel.save() is not None
     assert load_adjudications(_site(tmp_path))["d0"]["keyed_at_utc"] == "2026-10-19T15:00:00+00:00"
+
+
+# ---------------------------------------------------------------------------
+# shown_at_utc + on_screen_s + actor (2026-10-20): first look, time on screen
+# before the key (all visits), whose seat
+# ---------------------------------------------------------------------------
+
+def _pin_display_clock(monkeypatch, instants):
+    """Each ROW CHANGE consumes the next instant: the panel's own `refresh`
+    selects row 0; a list clear consumes ONE when an item is current (it
+    closes that item's visit) and none otherwise. Running out is a test
+    error."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    it = iter(instants)
+    monkeypatch.setattr(mod, "_shown_now_utc_iso", lambda: next(it))
+
+
+def _pin_actor(monkeypatch, name="operator:test@terranova"):
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    calls = []
+
+    def fake(repo_root):
+        calls.append(repo_root)
+        return name
+    monkeypatch.setattr(mod, "operator_actor", fake)
+    return calls
+
+
+def _t(seconds: int) -> str:
+    return f"2026-10-20T15:{seconds // 60:02d}:{seconds % 60:02d}+00:00"
+
+
+def test_each_verdict_carries_its_first_look_its_time_on_screen_and_whose_seat(
+    qtbot, tmp_path, monkeypatch,
+):
+    """`on_screen_s` is the time the item was the current row before its key —
+    which times the first item of a sitting, the one the interval method
+    cannot — and `actor` names the seat. Both ride with the keypress; neither
+    reaches the decision record; the display clock never re-dates the key."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(15)])
+    _pin_clock(monkeypatch, [_t(6), _t(15)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)                 # refresh selects row 0 → shown 0 s
+    panel._record_and_advance("confirmed")          # d0 keyed at 6 s; row 1 shown 6 s
+    panel._record_and_advance("rejected")           # d1 keyed at 15 s; row 2 shown 15 s
+    assert not {"shown_at_utc", "on_screen_s", "actor"} & set(panel.pending()["d0"])
+    assert panel._keyed_at == {"d0": _t(6), "d1": _t(15)}
+    assert panel._keyed_shown_at == {"d0": _t(0), "d1": _t(6)}
+    assert panel._keyed_on_screen_s == {"d0": 6.0, "d1": 9.0}
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))
+    assert (saved["d0"]["shown_at_utc"], saved["d0"]["on_screen_s"]) == (_t(0), 6.0)
+    assert (saved["d1"]["shown_at_utc"], saved["d1"]["on_screen_s"]) == (_t(6), 9.0)
+    assert saved["d0"]["actor"] == saved["d1"]["actor"] == "operator:test@terranova"
+
+
+def test_the_keyboard_classify_path_keeps_the_look_before_confirm(qtbot, tmp_path, monkeypatch):
+    """🔴 Measurement review 2026-10-20. The keyboard path is C (auto-advance),
+    Up, digit: the digit is a REVISIT, so "time since the item was last
+    shown" would be the digit press alone — a 40 s look read as 2 s, and the
+    top of the 072 queue (29–58 % confirm-and-classify) would read ~3x low.
+    The time on screen must be the SUM over visits, and the first-look
+    instant must stay the first look."""
+    from tnv.review_queue import load_adjudications
+
+    from PySide6.QtGui import QShortcut
+
+    def press(key: str) -> None:                    # the panel's OWN binding, not a method call
+        [s for s in panel.findChildren(QShortcut) if s.key().toString() == key][0].activated.emit()
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(40), _t(41)])
+    _pin_clock(monkeypatch, [_t(40), _t(42)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)                 # d0 shown at 0 s
+    press("C")                                      # C at 40 s → d1 shown at 40 s
+    assert panel._keyed_on_screen_s["d0"] == 40.0
+    panel._items_list.setCurrentRow(0)              # Up at 41 s: d0 revisited
+    press("1")                                      # digit 1 at 42 s
+    assert panel.pending()["d0"]["verdict_class"]   # the digit did apply
+    assert panel._keyed_at["d0"] == _t(42)          # re-decided: new instant...
+    assert panel._keyed_shown_at["d0"] == _t(0)     # ...same first look...
+    assert panel._keyed_on_screen_s["d0"] == 41.0   # ...40 s before C + 1 s revisit
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))["d0"]
+    assert (saved["shown_at_utc"], saved["on_screen_s"], saved["keyed_at_utc"]) == (_t(0), 41.0, _t(42))
+
+
+def test_a_section_click_between_confirm_and_the_digit_does_not_lose_the_look(
+    qtbot, tmp_path, monkeypatch,
+):
+    """Measurement review, second pass: `refresh()` runs on EVERY section
+    click. C at 40 s, a click on Punchlist and back, Up, digit at 47 s read
+    as a 2 s look with a fresh first look — the original collapse, back. The
+    sitting is the panel's life on the site, not the time since the last
+    section click."""
+    from tnv.review_queue import load_adjudications
+
+    # row changes: open→d0 @0, C→d1 @40, list clear closes d1's visit @45, reload→d0 @45
+    _pin_display_clock(monkeypatch, [_t(0), _t(40), _t(45), _t(45)])
+    _pin_clock(monkeypatch, [_t(40), _t(47)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")          # d0: 40 s, then d1 current
+    panel.refresh()                                 # section away and back; d0 current again @45
+    assert panel.current_detection_id() == "d0"
+    # The list clear must close d1's open visit (40 → 45) BEFORE `_items` is
+    # emptied: cleared afterwards, the row change sees no current item and
+    # the visit is lost silently — this test would still read 42.0 for d0.
+    assert panel._dwell_s == {"d0": 40.0, "d1": 5.0}
+    panel._apply_class_index(0)                     # digit at 47 s
+    assert panel._keyed_at["d0"] == _t(47)
+    assert panel._keyed_shown_at["d0"] == _t(0)     # first look survives the click
+    assert panel._keyed_on_screen_s["d0"] == 42.0   # 40 before C + 2 after coming back
+    assert panel.save() is not None
+    assert load_adjudications(_site(tmp_path))["d0"]["on_screen_s"] == 42.0
+
+
+def test_a_visit_that_cannot_be_timed_leaves_the_field_absent_not_zero(qtbot, tmp_path, monkeypatch):
+    """A clock that steps BACKWARDS between the row change and the key is not
+    a 0 s verdict. The record gets no `on_screen_s` at all, which the report
+    counts as excluded; the keypress and first look are still written."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_display_clock(monkeypatch, [_t(30)])
+    _pin_clock(monkeypatch, [_t(20)])               # earlier than the row change
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._apply_verdict("confirmed")
+    assert "d0" not in panel._keyed_on_screen_s and panel._keyed_shown_at["d0"] == _t(30)
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))["d0"]
+    assert "on_screen_s" not in saved and saved["keyed_at_utc"] == _t(20) and saved["shown_at_utc"] == _t(30)
+
+
+def test_time_on_screen_is_the_sum_of_every_visit_not_the_last_one(qtbot, tmp_path, monkeypatch):
+    """Test review: every other test leaves the item exactly once before its
+    key, so "last completed visit + current" passes them. Two completed
+    visits (0→10, 20→25) plus the current one (30→32) must read 17 s."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(10), _t(20), _t(25), _t(30)])
+    _pin_clock(monkeypatch, [_t(32)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)                 # d0 @0
+    panel._items_list.setCurrentRow(1)              # leave d0 @10 (10 s)
+    panel._items_list.setCurrentRow(0)              # back @20
+    panel._items_list.setCurrentRow(1)              # leave d0 @25 (+5 s)
+    panel._items_list.setCurrentRow(0)              # back @30
+    panel._apply_verdict("confirmed")               # key @32 (+2 s)
+    assert panel._keyed_on_screen_s["d0"] == 17.0
+    assert panel._keyed_shown_at["d0"] == _t(0)
+
+
+def test_a_class_picked_without_leaving_the_item_counts_the_whole_look(qtbot, tmp_path, monkeypatch):
+    """The mouse path: Confirm, then the class combo, never leaving the row.
+    Re-deciding re-stamps the key; the time on screen runs from the first
+    look to the LAST keypress, not from the verdict to the class."""
+    _pin_display_clock(monkeypatch, [_t(0)])
+    _pin_clock(monkeypatch, [_t(6), _t(15)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._apply_verdict("confirmed")                       # stays on d0
+    assert panel._keyed_on_screen_s["d0"] == 6.0
+    panel.set_verdict("d0", "confirmed", "multi_cell_hotspot")
+    assert panel._keyed_at["d0"] == _t(15)
+    assert (panel._keyed_shown_at["d0"], panel._keyed_on_screen_s["d0"]) == (_t(0), 15.0)
+
+
+def test_a_verdict_set_on_an_item_not_on_screen_has_no_screen_time(qtbot, tmp_path, monkeypatch):
+    """A programmatic verdict on an item that is not the current row has no
+    "shown" moment and no time on screen. It must get neither — never the
+    current row's — while the keypress instant and the actor are written."""
+    from tnv.review_queue import load_adjudications
+
+    _pin_display_clock(monkeypatch, [_t(0)])
+    _pin_clock(monkeypatch, [_t(6)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)                 # row 0 is current
+    panel.set_verdict("d2", "rejected")
+    assert "d2" not in panel._keyed_shown_at and "d2" not in panel._keyed_on_screen_s
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))["d2"]
+    assert "shown_at_utc" not in saved and "on_screen_s" not in saved
+    assert saved["keyed_at_utc"] == _t(6) and saved["actor"] == "operator:test@terranova"
+
+
+def test_screen_time_and_actor_survive_reload_and_a_save_that_decides_nothing_new(
+    qtbot, tmp_path, monkeypatch,
+):
+    from tnv.review_queue import load_adjudications
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(20), _t(20), _t(25), _t(40)])
+    _pin_clock(monkeypatch, [_t(6), _t(30)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")          # d0: 0 → 6 s; d1 current from 6 s
+    assert panel.save() is not None
+    panel.refresh()                                 # list clear closes d1's visit @20 (14 s); row 0 shown 20 s
+    assert "d0" not in panel._keyed_shown_at and "d0" not in panel._keyed_on_screen_s
+    # A SECOND seat continues the file. Test review: with the same actor on
+    # both sittings, a panel that stamped `actor` on every pending record —
+    # disk-loaded ones included — would silently re-attribute d0 to seat B.
+    panel._actor_cache = None
+    _pin_actor(monkeypatch, "operator:b")
+    panel._items_list.setCurrentRow(1)              # d1 current again at 25 s
+    panel._record_and_advance("rejected")           # keyed 30 s → 14 s before the clear + 5 s now
+    assert panel.save() is not None
+    saved = load_adjudications(_site(tmp_path))
+    assert (saved["d0"]["shown_at_utc"], saved["d0"]["on_screen_s"], saved["d0"]["actor"]) == (
+        _t(0), 6.0, "operator:test@terranova")
+    assert (saved["d1"]["shown_at_utc"], saved["d1"]["on_screen_s"], saved["d1"]["actor"]) == (
+        _t(6), 19.0, "operator:b")
+
+
+def test_clearing_a_verdict_drops_its_screen_time_too(qtbot, tmp_path, monkeypatch):
+    _pin_display_clock(monkeypatch, [_t(0)])
+    _pin_clock(monkeypatch, [_t(6)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._apply_verdict("confirmed")
+    assert panel._keyed_shown_at == {"d0": _t(0)} and panel._keyed_on_screen_s == {"d0": 6.0}
+    panel._apply_verdict(None)
+    assert panel._keyed_shown_at == {} and panel._keyed_on_screen_s == {} and panel._keyed_at == {}
+
+
+def test_the_actor_is_resolved_once_per_panel_not_per_keypress(qtbot, tmp_path, monkeypatch):
+    """It is a git call. Once per panel is the right price; once per verdict
+    would put a subprocess on every keypress."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(1), _t(2)])
+    _pin_clock(monkeypatch, [_t(1), _t(2), _t(3)])
+    calls = _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    for v in ("confirmed", "rejected", "unsure"):
+        panel._record_and_advance(v)
+    assert panel.save() is not None
+    assert panel.save() is not None
+    assert len(calls) == 1 and calls[0] == tmp_path

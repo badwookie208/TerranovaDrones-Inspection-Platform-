@@ -267,3 +267,116 @@ def test_save_then_reload_carries_the_stamp(tmp_path):
     save_adjudications(tmp_path, {"d1": {"verdict": "confirmed"}},
                        updated_at_utc="2026-08-23T10:00:00+00:00")
     assert load_adjudications(tmp_path)["d1"]["decided_at_utc"] == first
+
+
+# --------------------------------------------------------------------------- #
+# shown_at_utc + on_screen_s + actor (2026-10-20) travel with the keypress, as a set
+# --------------------------------------------------------------------------- #
+
+_K1, _S1 = "2026-10-20T15:00:10+00:00", "2026-10-20T15:00:00+00:00"
+_K2, _S2 = "2026-10-20T16:00:20+00:00", "2026-10-20T16:00:05+00:00"
+_NOW = "2026-10-20T17:00:00+00:00"
+_KP = {"keyed_at_utc", "shown_at_utc", "on_screen_s", "actor"}
+
+
+def _rec(verdict, keyed=None, shown=None, on_screen=None, actor=None, **extra):
+    out = {"verdict": verdict, **extra}
+    for k, v in (("keyed_at_utc", keyed), ("shown_at_utc", shown),
+                 ("on_screen_s", on_screen), ("actor", actor)):
+        if v is not None:
+            out[k] = v
+    return out
+
+
+def test_the_keypress_facts_are_carried_with_an_unchanged_decision_and_dropped_with_a_stale_one():
+    """The four keypress fields describe ONE keypress. A save that decides
+    nothing new keeps all of them; a changed decision with no keypress of its
+    own keeps none; a record passed back whole with a changed class (the
+    `resolve_contested_module` shape) is not that person pressing a key."""
+    prior = {"d1": _rec("confirmed", _K1, _S1, 10.0, "operator:a")}
+    same = stamp_decision_times(prior, {"d1": {"verdict": "confirmed"}}, _NOW)
+    assert {k: same["d1"][k] for k in _KP} == {"keyed_at_utc": _K1, "shown_at_utc": _S1,
+                                                "on_screen_s": 10.0, "actor": "operator:a"}
+    changed = stamp_decision_times(prior, {"d1": {"verdict": "rejected"}}, _NOW)
+    assert not _KP & set(changed["d1"])
+    passed = stamp_decision_times(prior, {"d1": _rec("rejected", _K1, _S1, 10.0, "operator:a")}, _NOW)
+    assert not _KP & set(passed["d1"])
+    fresh = stamp_decision_times(prior, {"d1": _rec("rejected", _K2, _S2, 15.0, "operator:b")}, _NOW)
+    assert {k: fresh["d1"][k] for k in _KP} == {"keyed_at_utc": _K2, "shown_at_utc": _S2,
+                                                 "on_screen_s": 15.0, "actor": "operator:b"}
+
+
+def test_a_fresh_keypress_on_an_unchanged_decision_does_not_inherit_the_old_keypress_facts():
+    """Code review: the panel sends keyed + actor and NO shown/on-screen for a
+    verdict set off-screen. If that verdict equals the one on disk, the old
+    shown/on-screen must not be carried in beside the NEW instant — they
+    were measured around a different keypress. The old actor is dropped by
+    the same rule when the new keypress names none."""
+    prior = {"d1": _rec("confirmed", _K1, _S1, 10.0, "operator:a")}
+    out = stamp_decision_times(prior, {"d1": _rec("confirmed", _K2, actor="operator:b")}, _NOW)
+    assert out["d1"]["keyed_at_utc"] == _K2 and out["d1"]["actor"] == "operator:b"
+    assert "shown_at_utc" not in out["d1"] and "on_screen_s" not in out["d1"]
+    out = stamp_decision_times(prior, {"d1": _rec("confirmed", _K2)}, _NOW)
+    assert "actor" not in out["d1"]
+    # ...while the SAME keypress sent back (a reload re-saving) carries them.
+    out = stamp_decision_times(prior, {"d1": _rec("confirmed", _K1)}, _NOW)
+    assert (out["d1"]["shown_at_utc"], out["d1"]["on_screen_s"], out["d1"]["actor"]) == (_S1, 10.0, "operator:a")
+
+
+def test_an_actor_named_without_a_keypress_is_kept_as_sent():
+    """A command-line writer may say WHO decided without timing it. That is
+    attribution, not a passed-through record, and it must survive — on a new
+    record and on a changed one whose old keypress is (rightly) dropped."""
+    new = stamp_decision_times({}, {"d1": {"verdict": "confirmed", "actor": "cli:x"}}, _NOW)
+    assert new["d1"]["actor"] == "cli:x" and "keyed_at_utc" not in new["d1"]
+    prior = {"d1": _rec("confirmed", _K1, _S1, 10.0, "operator:a")}
+    changed = stamp_decision_times(prior, {"d1": {"verdict": "rejected", "actor": "cli:x"}}, _NOW)
+    assert changed["d1"]["actor"] == "cli:x"
+    assert not {"keyed_at_utc", "shown_at_utc", "on_screen_s"} & set(changed["d1"])
+
+
+def test_screen_time_without_a_fresh_keypress_is_dropped():
+    """`shown_at_utc` / `on_screen_s` only mean anything beside the keypress
+    they were measured for."""
+    out = stamp_decision_times({}, {"d1": _rec("confirmed", shown=_S1, on_screen=4.0)}, _NOW)
+    assert "shown_at_utc" not in out["d1"] and "on_screen_s" not in out["d1"]
+
+
+def test_the_keypress_facts_are_never_invented():
+    out = stamp_decision_times({}, {"d1": {"verdict": "confirmed"}}, _NOW)
+    assert not _KP & set(out["d1"])
+
+
+def test_a_re_keyed_verdict_does_not_inherit_the_old_records_keypress_facts(tmp_path):
+    """Same hole as the keypress instant: the module merge overlays the new
+    record onto the module's existing one, so a changed verdict under a NEW
+    detection_id must not pick up who pressed the OLD key, when it was shown
+    or for how long — while an unchanged re-key keeps all of them."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = tmp_path / "s"
+    save_adjudications(site, {"old": _rec("confirmed", _K1, _S1, 10.0, "operator:a", module_id="M")})
+    save_adjudications(site, {"new": {"verdict": "rejected", "module_id": "M"}})
+    saved = load_adjudications(site)
+    assert list(saved) == ["old"] and saved["old"]["verdict"] == "rejected"
+    assert not _KP & set(saved["old"])
+    save_adjudications(site, {"old": _rec("rejected", _K2, _S2, 15.0, "operator:b", module_id="M")})
+    save_adjudications(site, {"newer": {"verdict": "rejected", "module_id": "M"}})
+    kept = load_adjudications(site)["old"]
+    assert {k: kept[k] for k in _KP} == {"keyed_at_utc": _K2, "shown_at_utc": _S2,
+                                         "on_screen_s": 15.0, "actor": "operator:b"}
+
+
+def test_a_re_key_with_a_fresh_keypress_but_no_screen_time_does_not_keep_the_old_screen_time(tmp_path):
+    """Measurement review: a stale `shown_at_utc` beside a fresh `keyed_at_utc`
+    read as an hours-long span. A record WITH its own keypress replaces the
+    old keypress wholesale in the module merge — what it does not carry is
+    dropped, not back-filled."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = tmp_path / "s"
+    save_adjudications(site, {"old": _rec("confirmed", _K1, _S1, 10.0, "operator:a", module_id="M")})
+    save_adjudications(site, {"new": _rec("rejected", _K2, actor="operator:b", module_id="M")})
+    kept = load_adjudications(site)["old"]
+    assert (kept["keyed_at_utc"], kept["actor"]) == (_K2, "operator:b")
+    assert "shown_at_utc" not in kept and "on_screen_s" not in kept

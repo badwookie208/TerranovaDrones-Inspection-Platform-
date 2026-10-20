@@ -116,7 +116,13 @@ photographed 405 W.
   keypress (`keyed_at_utc`) and `python -m tnv adjudication-throughput
   <site_dir>` reports seconds per verdict from that field alone (the older
   `decided_at_utc` is a save time; on 087 it would have read as 0.8 s per
-  verdict). Still to do, the owner's step: time ~100 verdicts on 072
+  verdict). ✅ 2026-10-20 each keypress also records `on_screen_s` (seconds
+  the item was the current row before its key, all visits — a PER-ITEM
+  floor printed as such, never the costing figure: browsed-but-unkeyed rows
+  are in nobody's total, and its mean is not comparable with the interval
+  mean), `shown_at_utc` (first look) and `actor` (the seat: git e-mail or
+  login name — labour attribution, NOT an attestation; intervals are built
+  per actor so two DISTINCT actors cannot halve the mean). Still to do, the owner's step: time ~100 verdicts on 072
   **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
   ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
   queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499

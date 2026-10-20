@@ -57,6 +57,7 @@ from PySide6.QtWidgets import (
 )
 
 from tnv.classify import anomaly_class_catalog
+from terranova_operator.services.operator_actor import operator_actor
 from tnv.review_queue import (
     REJECTION_REASONS,
     VERDICTS,
@@ -64,7 +65,10 @@ from tnv.review_queue import (
     load_review_queue,
     save_adjudications,
     summarize_verdicts,
+    ACTOR_FIELD,
     KEYED_AT_FIELD,
+    ON_SCREEN_FIELD,
+    SHOWN_AT_FIELD,
 )
 
 from terranova_operator.error_presenter import present_failure
@@ -103,6 +107,44 @@ def _now_utc_iso() -> str:
     from datetime import datetime, timezone
 
     return datetime.now(timezone.utc).isoformat()
+
+
+def _shown_now_utc_iso() -> str:
+    """The instant the current row changes — the operator stops looking at
+    one item and starts looking at another. Feeds `shown_at_utc` (first look
+    in the sitting) and `on_screen_s` (seconds as the current row, summed
+    over visits, up to the keypress) beside each keypress.
+
+    A clock of its own, not :func:`_now_utc_iso`: the keypress clock is pinned
+    by name in the tests with one instant per verdict, and a row change that
+    consumed one would silently re-date the verdicts after it.
+    """
+    from datetime import datetime, timezone
+
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _seconds_between(start_iso: str, end_iso: str) -> Optional[float]:
+    """``end − start`` in seconds, or ``None`` when it cannot be measured — a
+    malformed instant, or a clock that stepped backwards between the two
+    reads. ⛔ Never 0.0 for either: a zero here would enter the throughput
+    report as a verdict decided instantly (measurement review 2026-10-20),
+    and a ``None`` is what makes the field ABSENT on the record, which the
+    report counts as excluded. Never raises."""
+    from datetime import datetime
+
+    try:
+        seconds = (datetime.fromisoformat(end_iso) - datetime.fromisoformat(start_iso)).total_seconds()
+    except (TypeError, ValueError):
+        return None
+    return seconds if seconds >= 0 else None
+
+
+def _add_seconds(total: Optional[float], more: Optional[float]) -> Optional[float]:
+    """Sum that stays ``None`` once any part was unmeasurable."""
+    if total is None or more is None:
+        return None
+    return total + more
 
 #: Operator-facing wording for each reason. The stored value stays the gate's own
 #: slug so the two vocabularies cannot drift; only the label is humanised.
@@ -148,6 +190,31 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # from `_pending` so the decision record stays exactly the human
         # judgement; the stamp joins it (as `keyed_at_utc`) on the way to disk.
         self._keyed_at: dict[str, str] = {}
+        # Per keypress, beside `_keyed_at`: the instant the item was FIRST the
+        # current row this sitting (`shown_at_utc`) and the seconds it was the
+        # current row before the key, summed over visits (`on_screen_s`).
+        # Captured at the keypress because they only mean anything beside it.
+        self._keyed_shown_at: dict[str, str] = {}
+        self._keyed_on_screen_s: dict[str, float] = {}
+        # Sitting-wide bookkeeping behind those two: when each item first
+        # became current, the seconds of its COMPLETED visits (None once any
+        # visit could not be timed), and when the current visit began. Set on
+        # row change only — never by the detail re-sync `set_verdict` does.
+        # ⚠️ The keyboard path is C → auto-advance → Up → digit: the class
+        # pick is a REVISIT, so "time since last shown" would be the digit
+        # press alone (measurement review 2026-10-20) — hence the sum over
+        # visits. ⚠️ A "sitting" is the panel's life on ONE site: `refresh()`
+        # runs on every section click and must NOT reset these, or a click
+        # on Punchlist between C and the digit would lose the look (same
+        # review, second pass). `reset_for_new_site` is where they go.
+        self._first_shown_at: dict[str, str] = {}
+        self._dwell_s: dict[str, Optional[float]] = {}
+        self._current_shown_at: Optional[str] = None
+        # `operator:<git user.email or USERNAME>`, resolved once per panel on
+        # first use (a git call per keypress would be the wrong price) and
+        # written as `actor` beside each keypress. Self-reported, not
+        # authenticated — see `terranova_operator.services.operator_actor`.
+        self._actor_cache: Optional[str] = None
         #: True when `_pending` holds verdicts not yet on disk. Drives the flush
         #: on navigation / rebind / close — see `_flush_unsaved`. Overlaying a
         #: verdict that came FROM disk does not set it; only operator edits do.
@@ -429,6 +496,11 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._flush_unsaved()
         self._pending = {}
         self._keyed_at = {}
+        self._keyed_shown_at = {}
+        self._keyed_on_screen_s = {}
+        self._first_shown_at = {}
+        self._dwell_s = {}
+        self._current_shown_at = None
         self._dirty = False
 
     def shutdown(self) -> None:
@@ -481,6 +553,11 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # Guarding `refresh()` instead would have left the same work exposed to
         # a site rebind, a close, or a crash.
         carried = self._flush_unsaved()
+        # Clear the list while `_items` still names the current row, so the
+        # row change closes the open visit (`_on_item_selected(-1)` adds it to
+        # `_dwell_s`). Cleared after `_items = []` the visit would be lost —
+        # 14 s of a look gone from `on_screen_s` on the next section click.
+        self._items_list.clear()
 
         site_dir = self._resolved_site_dir()
         self._items = []
@@ -493,9 +570,14 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # A carried verdict keeps the instant it was decided; everything else
         # reloads from disk, where its stamp (if any) already lives.
         self._keyed_at = {d: t for d, t in self._keyed_at.items() if d in carried}
+        self._keyed_shown_at = {d: t for d, t in self._keyed_shown_at.items() if d in carried}
+        self._keyed_on_screen_s = {d: t for d, t in self._keyed_on_screen_s.items() if d in carried}
+        # NOT `_first_shown_at` / `_dwell_s`: a reload is a section click, not
+        # a new sitting (see __init__). The visit that was open was closed by
+        # the list clear above.
+        self._current_shown_at = None
         self._dirty = bool(carried)
         self._current = None
-        self._items_list.clear()
 
         if site_dir is None:
             self._stats_label.setText("(no site — submit the intake first)")
@@ -640,6 +722,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         if not verdict or verdict == _VERDICT_UNSET:
             self._pending.pop(detection_id, None)
             self._keyed_at.pop(detection_id, None)
+            self._keyed_shown_at.pop(detection_id, None)
+            self._keyed_on_screen_s.pop(detection_id, None)
         else:
             rec = {
                 "verdict": verdict,
@@ -661,7 +745,22 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             # unchanged record keeps its instant — in memory here, or on
             # disk via `stamp_decision_times` when it was loaded.
             if self._pending.get(detection_id) != rec:
-                self._keyed_at[detection_id] = _now_utc_iso()
+                keyed = _now_utc_iso()
+                self._keyed_at[detection_id] = keyed
+                # The screen-time facts belong to the item ON SCREEN. A verdict
+                # set on any other item (a programmatic caller) has no "shown"
+                # moment and gets none — never the current row's.
+                on_screen = (detection_id == self.current_detection_id()
+                             and self._current_shown_at)
+                self._keyed_shown_at.pop(detection_id, None)
+                self._keyed_on_screen_s.pop(detection_id, None)
+                if on_screen:
+                    self._keyed_shown_at[detection_id] = self._first_shown_at.get(
+                        detection_id, self._current_shown_at)
+                    total = _add_seconds(self._dwell_s.get(detection_id, 0.0),
+                                         _seconds_between(self._current_shown_at, keyed))
+                    if total is not None:           # else: absent, never 0.0
+                        self._keyed_on_screen_s[detection_id] = round(total, 3)
             self._pending[detection_id] = rec
         # Every route into a verdict change lands here — the combos, the tests,
         # and any future keyboard shortcut — so this is the one place the dirty
@@ -727,16 +826,29 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
     def _build_adjudications(self) -> dict[str, dict]:
         """Only items the operator actually adjudicated (verdict set) are written,
         each with `keyed_at_utc`, the instant its key was pressed, when this
-        panel decided it. A verdict reloaded from disk has no instant here and
-        keeps the one already in the file (see `stamp_decision_times`)."""
+        panel decided it — plus, when the item was on screen, `shown_at_utc`
+        (first look this sitting) and `on_screen_s` (seconds as the current
+        row before the key, all visits), and `actor` (whose seat this is). A
+        verdict reloaded from disk has no instant here and keeps the fields
+        already in the file (see `stamp_decision_times`)."""
         out: dict[str, dict] = {}
         for did, rec in self._pending.items():
             rec = dict(rec)
             stamp = self._keyed_at.get(did)
             if stamp:
                 rec[KEYED_AT_FIELD] = stamp
+                if did in self._keyed_shown_at:
+                    rec[SHOWN_AT_FIELD] = self._keyed_shown_at[did]
+                if did in self._keyed_on_screen_s:     # absent when unmeasurable
+                    rec[ON_SCREEN_FIELD] = self._keyed_on_screen_s[did]
+                rec[ACTOR_FIELD] = self._actor()
             out[did] = rec
         return out
+
+    def _actor(self) -> str:
+        if self._actor_cache is None:
+            self._actor_cache = operator_actor(self._repo_root)
+        return self._actor_cache
 
     def _loaded_ids(self) -> set[str]:
         return {it.detection_id for it in self._items}
@@ -854,7 +966,25 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         return summarize_verdicts(self._pending, len(self._items))
 
     def _on_item_selected(self, row: int) -> None:
-        self._current = row if 0 <= row < len(self._items) else None
+        valid = 0 <= row < len(self._items)
+        prev = self.current_detection_id()
+        leaving = prev is not None and bool(self._current_shown_at)
+        # One clock read per row change, shared by "the previous item's visit
+        # ends" and "this item's visit begins". Taken here, on the row change,
+        # and nowhere else: `_load_detail` also runs on every verdict edit to
+        # re-sync the combos, and stamping there would make "shown" mean
+        # "last edited". No read at all when nothing is left or entered (a
+        # list clear during `refresh`), so the pinned test clocks stay exact.
+        now = _shown_now_utc_iso() if (valid or leaving) else None
+        if leaving:
+            self._dwell_s[prev] = _add_seconds(self._dwell_s.get(prev, 0.0),
+                                               _seconds_between(self._current_shown_at, now))
+        self._current = row if valid else None
+        if valid:
+            self._current_shown_at = now
+            self._first_shown_at.setdefault(self._items[row].detection_id, now)
+        else:
+            self._current_shown_at = None
         self._load_detail(self._current)
 
     def _load_detail(self, row: Optional[int]) -> None:
