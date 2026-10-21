@@ -408,7 +408,11 @@ included — so a changed mind keeps both instants and the report sums all
 of an item's keys into that item. The report also prints a 95 % band on
 the mean, resampled over sittings (runs between breaks of 15 minutes or
 more) when there are five or more, else over items and marked OPTIMISTIC;
-below fifteen sittings even the sittings band is marked ROUGH. A pause
+below fifteen sittings even the sittings band is marked ROUGH, and a second
+band (a t interval over the sittings) prints beside it from three sittings,
+which covers better there — quote the wider of the two; with three or four
+sittings the first band is over items and the t band is the one to quote,
+however wide. A pause
 shorter than 15 minutes does not end a sitting, so take a real break between
 the ranks you time if you want them counted apart. Quote a range from a
 sittings band only. A sample's mean is not the queue's mean: the report
