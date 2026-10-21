@@ -159,7 +159,7 @@ def test_a_finding_is_wrapped_so_it_does_not_split_across_pages():
 
 def test_the_basis_line_is_marked_up_distinctly():
     """It now needs its finding, because the Basis line sets the whole card's
-    state — an amber rule, a "Confirm on site" chip and a full-width note —
+    state — an amber rule, a "Verify on site" chip and a full-width note —
     rather than colouring one span. Fed a bare bullet with no `### `, there is
     no card to mark."""
     html = markdown_to_html(
@@ -170,7 +170,7 @@ def test_the_basis_line_is_marked_up_distinctly():
     assert "7.8 K is below the 15 K" in html
     # The state is carried by WORDS as well as colour, so it survives a
     # greyscale print and a colour-blind reader.
-    assert "Confirm on site" in html
+    assert "Verify on site" in html
 
 
 def test_content_cannot_inject_markup():

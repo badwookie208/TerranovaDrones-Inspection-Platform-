@@ -457,7 +457,7 @@ table.data.list tr{break-inside:avoid;}
       <span class="f-class">{{ f.name }}</span>
       <span class="pill {{ f.tier_css }}" title="{{ f.tier_name }}">{{ f.tier_index }} &middot; {{ f.tier_name }}</span>
       <span class="f-token">{{ f.slug }}</span>
-      {% if f.basis %}<span class="f-flag">Confirm on site</span>{% endif %}
+      {% if f.basis %}<span class="f-flag">Verify on site</span>{% endif %}
     </div>
     <dl class="f-meta">
       {% if f.circuit %}<div class="row"><dt>Circuit</dt><dd class="mono">{{ f.circuit }}</dd></div>{% endif %}
@@ -474,7 +474,7 @@ table.data.list tr{break-inside:avoid;}
     {% else %}
     <div class="no-crop">No crop image was produced for this finding.</div>
     {% endif %}
-    {% if f.basis %}<div class="f-note"><b>Confirm on site before acting</b>{{ f.basis }}</div>{% endif %}
+    {% if f.basis %}<div class="f-note"><b>Verify on site before acting</b>{{ f.basis }}</div>{% endif %}
   </article>
   {% endfor %}
 </section>

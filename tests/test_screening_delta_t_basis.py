@@ -78,7 +78,7 @@ def test_the_real_block_087_case_is_explained():
     assert note is not None
     assert "7.8 K" in note and "15 K" in note
     assert "identified by an inspector from the thermal pattern" in note
-    assert "Confirm on site" in note
+    assert "Verify on site" in note
 
 
 def test_a_detector_assigned_class_says_so_instead():

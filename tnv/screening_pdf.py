@@ -349,7 +349,7 @@ def markdown_to_html(md: str, *, title: str, site_name: str = "",
         else:
             out.append('<span class="f-class">%s</span>' % _inline(cls))
         if f["basis"]:
-            out.append('<span class="f-flag">Confirm on site</span>')
+            out.append('<span class="f-flag">Verify on site</span>')
         out.append("</div>")
 
         out.append('<dl class="f-meta">')
@@ -407,7 +407,7 @@ def markdown_to_html(md: str, *, title: str, site_name: str = "",
 
         if f["basis"]:
             out.append('<div class="f-note">'
-                       '<b>Confirm on site before acting</b>%s</div>'
+                       '<b>Verify on site before acting</b>%s</div>'
                        % _inline(f["basis"]))
         out.extend(leftover)          # nothing buffered is ever discarded
         out.append("</article>")
