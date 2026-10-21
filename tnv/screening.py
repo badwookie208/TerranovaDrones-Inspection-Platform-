@@ -854,6 +854,33 @@ def delta_t_basis_note(entry) -> "str | None":
     )
 
 
+VERIFY_ON_SITE = "Verify on site"
+
+
+def suggested_action(entry) -> str:
+    """The action a finding prints — and, on a BELOW-FLOOR finding, the
+    verification it needs first.
+
+    🔴 WHY. Issue 1 printed "Replace module; check for shorted diode and
+    substring damage" on 74 of its 150 findings whose ΔT sat below the floor
+    their class is defined from; Issue 2 on 145 of 291 (platform review
+    2026-10-19, item 5: "remove the overclaims before anything else
+    ships"). The basis line explains the gap; the ACTION still read as a
+    work order. A technician reads the action, not the basis.
+
+    Below the floor the imperative is verification, and the class's own
+    action follows as the conditional so the crew knows what they are
+    verifying for: ``Verify on site; if confirmed: replace module; …``
+    (owner's wording, 2026-10-21). At or above the floor the action is the
+    class's own, unchanged; a finding with no action at all says ``inspect``
+    as before. Every class, not only the ones that say replace.
+    """
+    action = str(getattr(entry, "recommended_action", None) or "inspect")
+    if delta_t_basis_note(entry) is None:
+        return action
+    return f"{VERIFY_ON_SITE}; if confirmed: {action[:1].lower() + action[1:]}"
+
+
 def plant_address(entry: "ScreeningEntry") -> "Optional[str]":
     """A CUSTOMER-FACING address, or ``None`` when the platform has none.
 
@@ -1064,7 +1091,7 @@ def render_screening_report(
         if basis:
             lines.append(basis)
         lines += [
-            f"* Suggested action: {e.recommended_action or 'inspect'}",
+            f"* Suggested action: {suggested_action(e)}",
         ]
         # The images, side by side. A thermal crop alone cannot show a crew
         # that the warm patch is glass rather than dirt; the pair can, and the

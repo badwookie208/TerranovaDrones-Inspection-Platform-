@@ -435,7 +435,7 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
                 "rank": e.rank,
             }
 
-    from tnv.screening import delta_t_basis_note, plant_address
+    from tnv.screening import delta_t_basis_note, plant_address, suggested_action
     below_floor = {e.verdict_class for e in entries
                    if e.verdict_class and delta_t_basis_note(e)}
 
@@ -452,8 +452,9 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
                 "count_text": count_text,
                 "below_floor_note": ("Some listed findings of this class sit below "
                                      "the threshold above; they were identified "
-                                     "from the thermal pattern and are marked "
-                                     "individually in the list."
+                                     "from the thermal pattern, are marked "
+                                     "individually in the list, and their action "
+                                     "reads 'Verify on site' first."
                                      if slug in below_floor else ""),
                 "example": ex if (ex and ex["thermal"]) else None}
 
@@ -600,7 +601,7 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
             "peak_c": _fmt_temp(det.get("peak_temp_c")) if det.get("peak_temp_c") is not None else "",
             "base_c": _fmt_temp(det.get("baseline_temp_c")) if det.get("baseline_temp_c") is not None else "",
             "tier_index": t.index, "tier_name": t.name, "tier_css": t.css,
-            "basis": basis or "", "action": e.recommended_action or "inspect",
+            "basis": basis or "", "action": suggested_action(e),
             "thermal": f"images/{Path(str(e.thermal_thumbnail)).name}" if e.thermal_thumbnail else "",
             "visible": f"images/{Path(str(e.rgb_thumbnail)).name}" if e.rgb_thumbnail else "",
         })

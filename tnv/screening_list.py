@@ -57,7 +57,7 @@ def list_rows(entries: Sequence, *, cards: dict, detections: Optional[dict] = No
               tiers_fallback=None) -> list[ListRow]:
     """Rows in rank order. Temperatures are read from the detection record
     joined by id, then by module_id (ids do not survive a re-detect)."""
-    from tnv.screening import delta_t_basis_note
+    from tnv.screening import delta_t_basis_note, suggested_action
     from tnv.screening_tiers import TIERS, display_name
     detections = detections or {}
     by_module: dict = {}
@@ -83,7 +83,7 @@ def list_rows(entries: Sequence, *, cards: dict, detections: Optional[dict] = No
             peak_c=(round(float(det["peak_temp_c"]), 1) if det.get("peak_temp_c") is not None else None),
             base_c=(round(float(det["baseline_temp_c"]), 1) if det.get("baseline_temp_c") is not None else None),
             below_floor=bool(delta_t_basis_note(e)),
-            action=str(e.recommended_action or "inspect"),
+            action=suggested_action(e),
         ))
     return rows
 
