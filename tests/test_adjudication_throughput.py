@@ -1346,7 +1346,12 @@ def test_a_sitting_of_clears_is_a_cluster_and_fewer_than_three_sittings_print_no
     assert base["status"] == "t" and base["low"] == pytest.approx(10.0) and base["high"] == pytest.approx(10.0)
     items["c"] = {"seconds": 40.0, "verdict": False, "sitting": ("a", 9)}     # a fourth cluster, W > 0, V = 0
     ct = t_interval(items)
-    assert ct["n_sittings"] == 4 and ct["mean_s"] == pytest.approx(340.0 / 30) and ct["high"] > ct["mean_s"]
+    assert ct["n_sittings"] == 4 and ct["n_clear_only"] == 1 and ct["t"] == 3.182
+    ratio = 340.0 / 30
+    assert ct["mean_s"] == pytest.approx(ratio)
+    # its residual is W − R·0 = 40: the clears-only sitting raises the cost and adds no verdict
+    var = (4 / 3) * (3 * (100.0 - ratio * 10) ** 2 + 40.0 ** 2) / 900.0
+    assert ct["high"] == pytest.approx(ratio + 3.182 * var ** 0.5) and ct["clamped"] is False
     two = {f"v{i}": {"seconds": 10.0, "verdict": True, "sitting": ("a", i % 2)} for i in range(20)}
     assert t_interval(two)["status"] == "not_computable"
     assert t_interval({})["status"] == "not_computable"
@@ -1357,6 +1362,9 @@ def test_the_t_quantile_table_is_conservative_beyond_its_rows():
 
     assert t_975(1) == 12.706 and t_975(4) == 2.776 and t_975(30) == 2.042
     assert t_975(35) == 2.042 and t_975(45) == 2.021 and t_975(1000) == 1.980
+    assert all(t_975(d) >= t_975(d + 1) for d in range(1, 130))
+    scipy_t = pytest.importorskip("scipy.stats").t
+    assert all(abs(t_975(d) - scipy_t.ppf(0.975, d)) < 5e-4 for d in list(range(1, 31)) + [40, 60, 120])
 
 
 def test_the_t_band_prints_beside_the_bootstrap_band_and_says_which_covers_better():
@@ -1364,12 +1372,43 @@ def test_the_t_band_prints_beside_the_bootstrap_band_and_says_which_covers_bette
     r = adjudication_throughput(adj)
     ct = r["ci_t"]
     assert ct["status"] == "t" and ct["n_sittings"] == 5 and ct["mean_s"] == 13.0
+    # 13 ± 2.776·√24 = −0.6 … 26.6: the low edge is clamped and the line says so
+    assert ct["low"] == 0.0 and ct["clamped"] is True
+    assert ct["high"] == pytest.approx(13.0 + 2.776 * 24 ** 0.5)
     text = format_report(r)
-    assert "t band (4 df)" in text and "t over 5 sittings, linearised ratio — below 15 sittings this covers better" in text
-    assert "quote the wider of the two" in text
+    assert "t band (4 df)         < 26.6 s (low edge clamped at 0)   (t over 5 sittings, linearised ratio; misses mostly ABOVE the band — below 15 sittings this covers better" in text
+    assert "quote the wider of the two" in text and "-0." not in text
+    adj = _sittings(*[(11, 5.0 + (s % 3) * 5.0) for s in range(14)])
+    text = format_report(adjudication_throughput(adj))
+    assert "t band (13 df)" in text and "covers better" in text                 # ROUGH still, at 14
     adj = _sittings(*[(11, 5.0 + (s % 3) * 5.0) for s in range(15)])
     text = format_report(adjudication_throughput(adj))
-    assert "t band (14 df)" in text and "covers better" not in text
+    assert "t band (14 df)" in text and "covers better" not in text and "misses mostly ABOVE" in text
+    # three sittings: the bootstrap falls back to ITEMS (optimistic, ~50 % coverage) and the t band is the one to quote
+    r = adjudication_throughput(_sittings((11, 5.0), (11, 25.0), (11, 5.0)))
+    assert r["ci"]["status"] == "optimistic" and r["ci_t"]["status"] == "t" and r["ci_t"]["df"] == 2
+    text = format_report(r)
+    assert "OPTIMISTIC" in text and "t band (2 df)" in text
+    assert "THIS is the band to quote, however wide" in text
     r = adjudication_throughput(_sittings((11, 5.0), (11, 25.0)))        # two sittings: bootstrap over items, no t band
     assert r["ci_t"]["status"] == "not_computable" and "t band" not in format_report(r)
     assert adjudication_throughput(_regular(5))["ci_t"] is None
+
+
+def test_a_clears_only_sitting_is_named_on_the_line():
+    """A sitting whose only counted item was keyed and then cleared: W > 0,
+    V = 0 — a cluster for the t band, counted and named; the bootstrap, which
+    counts sittings holding a verdict, does not count it."""
+    adj = _sittings(*[(11, s) for s in (5.0, 25.0, 5.0, 25.0, 5.0)])
+    last = max(datetime.fromisoformat(v["keyed_at_utc"]) for v in adj.values())
+    t0 = last + timedelta(seconds=2000)                   # a new sitting after a real break
+    presses = [(0.0, "y", "confirmed", None),             # starts the sitting: untimed
+               (10.0, "w", "confirmed", None),            # timed, 10 s
+               (30.0, "w", None, {"verdict": "confirmed", "verdict_class": None})]   # cleared: 20 s more
+    log = _log(*presses)
+    for e in log["entries"]:
+        e["keyed_at_utc"] = (t0 + (datetime.fromisoformat(e["keyed_at_utc"]) - datetime.fromisoformat(T0))).isoformat()
+    r = adjudication_throughput(adj, keypress_log=log)
+    assert r["ci_t"]["n_sittings"] == 6 and r["ci_t"]["n_clear_only"] == 1
+    assert r["ci"]["n_sittings"] == 5
+    assert "t over 6 sittings, 1 of them clears only" in format_report(r)

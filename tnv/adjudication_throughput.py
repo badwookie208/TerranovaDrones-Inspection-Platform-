@@ -158,11 +158,17 @@ queue mean until it is re-weighted by rank.
 
 A second band, from 2026-10-21, sits beside it from 3 sittings: a t(K−1)
 interval on the linearised ratio (var(R) ≈ K/(K−1)·Σ(W_k − R·V_k)²/(ΣV)²).
-On the review's probes it covered ~90 % at 5 sittings and ~92 % at 10
-where the percentile bootstrap covered ~80 % and ~88 %, so below 15
-sittings it is the better band to quote, and the line says so; the reader
-takes the wider of the two. It is as blind as the bootstrap to a queue
-whose mix differs from the sittings timed.
+On the review's probes (sitting effects lognormal, sd-log 0.35) it covered
+~91 % at 5 sittings and ~92 % at 10 where the percentile bootstrap covered
+~81 % and ~88 %; with wider sitting effects (sd-log 0.6) ~87–89 % against
+~77–85 %. At 3–4 sittings, where the bootstrap falls back to items and
+covers ~49 %, the t band still covers ~91 % at the price of a width near
+the mean itself, and the line says to quote it. Its misses fall mostly
+ABOVE the band (a symmetric interval on a right-skewed ratio), so a miss
+under-states cost; the low edge is clamped at 0 and the line says when.
+Below 15 sittings the reader takes the wider of the two, which in practice
+is this one. It is as blind as the bootstrap to a queue whose mix differs
+from the sittings timed.
 
 The queue mean (from 2026-10-21) — re-weighted by rank band, and the plan
 --------------------------------------------------------------------------
@@ -681,8 +687,14 @@ def t_interval(items: dict, *, level: float = CI_LEVEL) -> dict:
     counted item is a cluster, a sitting of clears included (W > 0, V = 0).
     Only ``level`` 0.95 is tabulated.
 
-    Returns ``{"low", "high", "n_sittings", "df", "t", "mean_s", "status":
-    "t" | "not_computable"}``.
+    Its misses fall mostly ABOVE the band (84–95 % of them in the review's
+    probes): a symmetric linearised interval on a right-skewed ratio
+    under-states cost when it misses, and the line says so. The low edge is
+    clamped at 0 and the line says when it was (common at 3 sittings).
+
+    Returns ``{"low", "high", "clamped", "n_sittings", "n_clear_only"
+    (sittings holding clears and no verdict), "df", "t", "mean_s",
+    "status": "t" | "not_computable"}``.
     """
     import math
 
@@ -692,8 +704,9 @@ def t_interval(items: dict, *, level: float = CI_LEVEL) -> dict:
         a[0] += r["seconds"]
         a[1] += 1 if r["verdict"] else 0
     k = len(agg)
-    out = {"low": None, "high": None, "n_sittings": k, "df": max(k - 1, 0), "t": None,
-           "mean_s": None, "level": level, "status": "not_computable"}
+    out = {"low": None, "high": None, "clamped": False, "n_sittings": k,
+           "n_clear_only": sum(1 for _, v in agg.values() if v == 0),
+           "df": max(k - 1, 0), "t": None, "mean_s": None, "level": level, "status": "not_computable"}
     total_v = sum(v for _, v in agg.values())
     if k < MIN_SITTINGS_FOR_T or total_v <= 0 or abs(level - 0.95) > 1e-9:
         return out
@@ -704,7 +717,7 @@ def t_interval(items: dict, *, level: float = CI_LEVEL) -> dict:
     t = t_975(k - 1)
     half = t * math.sqrt(var)
     out.update({"low": max(0.0, ratio - half), "high": ratio + half, "t": t,
-                "mean_s": ratio, "status": "t"})
+                "clamped": ratio - half < 0.0, "mean_s": ratio, "status": "t"})
     return out
 
 
@@ -1210,12 +1223,20 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         L.append(f"  {pct} % band             {_fmt(ci['low']):>8} – {_fmt(ci['high'])} s   ({how})")
         ct = report.get("ci_t") or {}
         if ct.get("status") == "t":
-            better = (" — below 15 sittings this covers better than the bootstrap (~90 % at 5, ~92 % at 10"
-                      " against ~80 % / ~88 % in the review's probes): quote the wider of the two"
-                      if ci["status"] in ("rough", "sittings") and ci["n_sittings"] < SITTINGS_FOR_FIRM_BAND
-                      else "")
-            L.append(f"  t band ({ct['df']} df)         {_fmt(ct['low']):>8} – {_fmt(ct['high'])} s   "
-                     f"(t over {ct['n_sittings']:,} sittings, linearised ratio{better})")
+            if ci["status"] == "optimistic":
+                steer = (" — the item band above covers ~50 % at 3–4 sittings in the review's probes;"
+                         " THIS is the band to quote, however wide")
+            elif ci["n_sittings"] < SITTINGS_FOR_FIRM_BAND:
+                steer = (" — below 15 sittings this covers better than the bootstrap (~90 % at 5, ~92 % at 10"
+                         " against ~80 % / ~88 % in the review's probes): quote the wider of the two")
+            else:
+                steer = ""
+            span = (f"< {_fmt(ct['high'])} s (low edge clamped at 0)" if ct["clamped"]
+                    else f"{_fmt(ct['low']):>8} – {_fmt(ct['high'])} s")
+            clears = (f", {ct['n_clear_only']:,} of them clears only" if ct["n_clear_only"] else "")
+            L.append(f"  t band ({ct['df']} df)         {span}   "
+                     f"(t over {ct['n_sittings']:,} sittings{clears}, linearised ratio; misses mostly ABOVE the"
+                     f" band{steer})")
         means = [s for s in ci.get("sittings") or [] if s["mean_s"] is not None]
         if means:
             L.append("  per sitting             " + " · ".join(
