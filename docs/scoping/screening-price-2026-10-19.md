@@ -131,7 +131,10 @@ photographed 405 W.
   line. ✅ 2026-10-20 (evening) a 95 % bootstrap band on the mean,
   over SITTINGS when ≥ 5 (else over items, printed as OPTIMISTIC with
   the sitting count — the three-rank 072 sample will read so until more
-  sittings exist). A sitting ends at a REAL break (2× gap, ≥ 15 min), not
+  sittings exist). ✅ 2026-10-21 a t(K−1) band on the linearised ratio prints
+  beside the bootstrap band from 3 sittings (review probes: ~90 % coverage at 5
+  sittings, ~92 % at 10, against the bootstrap's ~80 % / ~88 %) — quote the
+  wider. A sitting ends at a REAL break (2× gap, ≥ 15 min), not
   at every long look (review probe: one 400 s look per rank had turned 3
   sittings into 6); below 15 sittings the band prints ROUGH (~80 % real
   coverage at 5 in the probe, misses mostly ABOVE); per-sitting means are

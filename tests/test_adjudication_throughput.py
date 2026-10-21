@@ -1318,3 +1318,58 @@ def test_cli_reads_the_queue_file_for_ranks(tmp_path, capsys):
     rw = json.loads(capsys.readouterr().out)["rank_weighted"]
     assert rw["n_bands"] == 2 and rw["status"] == "measured"
     assert rw["bands"][0]["mean_s"] == pytest.approx((19 * 25.0 + 30 * 9.0) / 49)   # ranks 0–249: file order, not id
+# The t(K−1) band on the linearised ratio
+# --------------------------------------------------------------------------- #
+
+def test_the_t_band_is_the_textbook_linearised_ratio_interval():
+    """Five sittings, (W, V) = (100, 10), (250, 10), (100, 10), (250, 10),
+    (100, 10): R = 16; residuals ∓60/+90; Σe² = 27,000; var = 5/4 · 27,000 /
+    2,500 = 13.5; t(4) = 2.776 → 16 ± 10.20."""
+    from tnv.adjudication_throughput import t_interval
+
+    items = {}
+    for s, w in enumerate((10.0, 25.0, 10.0, 25.0, 10.0)):
+        for i in range(10):
+            items[f"s{s}i{i}"] = {"seconds": w, "verdict": True, "sitting": ("a", s)}
+    ct = t_interval(items)
+    assert ct["status"] == "t" and ct["n_sittings"] == 5 and ct["df"] == 4 and ct["t"] == 2.776
+    assert ct["mean_s"] == 16.0
+    assert ct["low"] == pytest.approx(16.0 - 2.776 * 13.5 ** 0.5, abs=1e-6)
+    assert ct["high"] == pytest.approx(16.0 + 2.776 * 13.5 ** 0.5, abs=1e-6)
+
+
+def test_a_sitting_of_clears_is_a_cluster_and_fewer_than_three_sittings_print_nothing():
+    from tnv.adjudication_throughput import t_interval
+
+    items = {f"v{i}": {"seconds": 10.0, "verdict": True, "sitting": ("a", i % 3)} for i in range(30)}
+    base = t_interval(items)
+    assert base["status"] == "t" and base["low"] == pytest.approx(10.0) and base["high"] == pytest.approx(10.0)
+    items["c"] = {"seconds": 40.0, "verdict": False, "sitting": ("a", 9)}     # a fourth cluster, W > 0, V = 0
+    ct = t_interval(items)
+    assert ct["n_sittings"] == 4 and ct["mean_s"] == pytest.approx(340.0 / 30) and ct["high"] > ct["mean_s"]
+    two = {f"v{i}": {"seconds": 10.0, "verdict": True, "sitting": ("a", i % 2)} for i in range(20)}
+    assert t_interval(two)["status"] == "not_computable"
+    assert t_interval({})["status"] == "not_computable"
+
+
+def test_the_t_quantile_table_is_conservative_beyond_its_rows():
+    from tnv.adjudication_throughput import t_975
+
+    assert t_975(1) == 12.706 and t_975(4) == 2.776 and t_975(30) == 2.042
+    assert t_975(35) == 2.042 and t_975(45) == 2.021 and t_975(1000) == 1.980
+
+
+def test_the_t_band_prints_beside_the_bootstrap_band_and_says_which_covers_better():
+    adj = _sittings(*[(11, s) for s in (5.0, 25.0, 5.0, 25.0, 5.0)])
+    r = adjudication_throughput(adj)
+    ct = r["ci_t"]
+    assert ct["status"] == "t" and ct["n_sittings"] == 5 and ct["mean_s"] == 13.0
+    text = format_report(r)
+    assert "t band (4 df)" in text and "t over 5 sittings, linearised ratio — below 15 sittings this covers better" in text
+    assert "quote the wider of the two" in text
+    adj = _sittings(*[(11, 5.0 + (s % 3) * 5.0) for s in range(15)])
+    text = format_report(adjudication_throughput(adj))
+    assert "t band (14 df)" in text and "covers better" not in text
+    r = adjudication_throughput(_sittings((11, 5.0), (11, 25.0)))        # two sittings: bootstrap over items, no t band
+    assert r["ci_t"]["status"] == "not_computable" and "t band" not in format_report(r)
+    assert adjudication_throughput(_regular(5))["ci_t"] is None
