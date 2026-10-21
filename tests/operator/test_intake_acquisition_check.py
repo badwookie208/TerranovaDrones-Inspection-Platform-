@@ -231,3 +231,16 @@ def test_a_fully_filled_draft_including_sun_elevation_is_silent(
 
     assert not asked, "a fully filled draft still prompted the operator"
     assert (tmp_path / "sites" / "acq-check-2026-08-08" / "site.toml").is_file()
+
+
+def test_submit_says_when_the_written_site_has_no_nameplate(qtbot, tmp_path, monkeypatch):
+    """Said at Submit, not after an hour of Detect: the customer "acme" has
+    no record under this repo root, so the cascade writes no nameplate and
+    the worker will refuse the site."""
+    monkeypatch.setattr(QMessageBox, "question",
+                        staticmethod(lambda *a, **kw: QMessageBox.StandardButton.Yes))
+    panel = _panel(qtbot, tmp_path, _draft())
+    panel._on_submit()
+    assert (tmp_path / "sites" / "acq-check-2026-08-08" / "site.toml").exists()
+    text = panel._status_label.text()
+    assert text.startswith("Submitted to") and "no module nameplate: Run will stop before Detect" in text

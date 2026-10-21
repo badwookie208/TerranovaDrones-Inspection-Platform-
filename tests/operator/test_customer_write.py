@@ -26,7 +26,7 @@ from terranova_operator.services.customer_write import (
 
 
 def _payload(**overrides) -> CustomerPayload:
-    defaults = dict(slug="acme", legal_name="Acme Holdings, LLC")
+    defaults = dict(slug="acme", legal_name="Acme Holdings, LLC", module_w_dc=405.0)
     defaults.update(overrides)
     return CustomerPayload(**defaults)
 
@@ -293,3 +293,23 @@ def test_save_invalid_slug_does_not_emit(tmp_path):
         save_customer(tmp_path, _payload(slug="_template"))
     # No directory was created, so no audit log either.
     assert read_customer_events(tmp_path / "customers" / "_template") == []
+
+
+def test_an_unset_nameplate_is_omitted_from_the_file_and_reads_back_as_unset(tmp_path):
+    """Never 550, never 0 in the file: the key is left out, and a file
+    without it loads as 0 — which the form shows as "required"."""
+    import tomllib
+    from terranova_operator.services.customer_write import customer_toml_path, load_payload
+
+    assert CustomerPayload(slug="x", legal_name="X").module_w_dc == 0.0   # the dataclass default
+    path = save_customer(tmp_path, _payload(module_w_dc=0.0))
+    doc = tomllib.loads(path.read_text(encoding="utf-8"))
+    assert "module_w_dc" not in doc["technical_defaults"]
+    assert load_payload(tmp_path, "acme").module_w_dc == 0.0
+    save_customer(tmp_path, _payload(module_w_dc=405.0))
+    assert tomllib.loads(customer_toml_path(tmp_path, "acme").read_text(encoding="utf-8"))[
+        "technical_defaults"]["module_w_dc"] == 405.0
+    # ...and an edit that unsets it REMOVES the key it wrote earlier
+    save_customer(tmp_path, _payload(module_w_dc=0.0))
+    assert "module_w_dc" not in tomllib.loads(
+        customer_toml_path(tmp_path, "acme").read_text(encoding="utf-8"))["technical_defaults"]

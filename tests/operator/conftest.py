@@ -245,6 +245,9 @@ def make_synthetic_site(
         [customer]
         {slug_line}name = "{customer_name or customer_slug}"
 
+        [loss_model]
+        module_w_dc = 405        # required since 2026-10-20 (tests append to [flight], so it stays last)
+
         [flight]
         date     = "{flight_date}"
         aircraft = "{aircraft}"

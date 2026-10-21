@@ -44,13 +44,17 @@ from tnv.wizard.site_defaults import (
     today_iso_date,
 )
 
+from tnv.errors import OperatorFacingError
+from tnv.wizard._common import REQUIRED_ANSWER_ATTEMPTS
+
 logger = logging.getLogger(__name__)
 
 
 # Default economics for ad-hoc sites (no customer profile to inherit
-# from). Match the PS1 fallbacks at bin/tnv-new-site.ps1:50-55.
+# from). Match the PS1 fallbacks in bin/tnv-new-site.ps1. NO module_w_dc:
+# the nameplate is REQUIRED and asked without a default when no profile
+# supplies it — every MW and $ figure multiplies by it (2026-10-20).
 _AD_HOC_DEFAULTS: dict[str, Any] = {
-    "module_w_dc": 550,
     "specific_yield_kwh_per_kw": 1800,
     "tariff_usd_per_kwh": 0.05,
     "performance_ratio": 0.83,
@@ -76,7 +80,8 @@ class CustomerCascade:
     """Values inherited from ``customers/<slug>/customer.toml``.
 
     All fields are ``None`` for ad-hoc sites (no customer profile);
-    the wizard falls back to :data:`_AD_HOC_DEFAULTS` in that case.
+    the wizard falls back to :data:`_AD_HOC_DEFAULTS` in that case —
+    except the module nameplate, which it asks for.
     """
 
     slug: str = ""
@@ -124,7 +129,7 @@ class SiteAnswers:
     detect_ortho_path: str = ""
     detect_frames_dir: str = ""
     # [loss_model] block (post-cascade merge)
-    module_w_dc: float = 550.0
+    module_w_dc: float | None = None      # REQUIRED; inherited or asked
     specific_yield_kwh_per_kw: float = 1800.0
     tariff_usd_per_kwh: float = 0.05
     performance_ratio: float = 0.83
@@ -377,7 +382,8 @@ def _collect_answers(
     if cascade.slug:
         print(
             f"Customer profile: {cascade.slug} ({cascade.name})\n"
-            f"  Inherited: module_w_dc={cascade.module_w_dc}W; "
+            f"  Inherited: module_w_dc="
+            f"{(str(cascade.module_w_dc) + 'W') if (cascade.module_w_dc or 0) > 0 else '(not set — will ask)'}; "
             f"specific_yield={cascade.specific_yield_kwh_per_kw}; "
             f"tariff=${cascade.tariff_usd_per_kwh}/kWh; "
             f"PR={cascade.performance_ratio}\n"
@@ -473,11 +479,29 @@ def _collect_answers(
 
     print()
     print("[loss_model] block")
+    inherited_w = cascade.module_w_dc if (cascade.module_w_dc or 0) > 0 else None
     module_w_dc = _ask_float(
         prompt, "module nameplate (W DC)",
-        default=cascade.module_w_dc or _AD_HOC_DEFAULTS["module_w_dc"],
-        min_value=50.0, max_value=2000.0,
+        default=inherited_w, min_value=50.0, max_value=2000.0,
     )
+    attempts = 1
+    while module_w_dc is None:
+        # No profile value and an empty answer: there is no default to
+        # fall back to. Every MW and $ figure multiplies by this number.
+        if attempts >= REQUIRED_ANSWER_ATTEMPTS:
+            raise OperatorFacingError(
+                "module nameplate (W DC) is required and was not given after "
+                f"{REQUIRED_ANSWER_ATTEMPTS} prompts: no customer profile "
+                "supplies it and there is no default — every MW and $ figure "
+                "multiplies by it. Run the wizard again with the value from "
+                "the module datasheet."
+            )
+        print("    required: no default — read it off the module datasheet")
+        module_w_dc = _ask_float(
+            prompt, "module nameplate (W DC)",
+            min_value=50.0, max_value=2000.0,
+        )
+        attempts += 1
     specific_yield = _ask_float(
         prompt, "specific yield (kWh/kW)",
         default=(
@@ -534,7 +558,7 @@ def _collect_answers(
         calibration_date_utc=calibration_date_utc,
         detect_ortho_path=detect_ortho_path,
         detect_frames_dir=detect_frames_dir,
-        module_w_dc=module_w_dc or _AD_HOC_DEFAULTS["module_w_dc"],
+        module_w_dc=module_w_dc,
         specific_yield_kwh_per_kw=(
             specific_yield
             or _AD_HOC_DEFAULTS["specific_yield_kwh_per_kw"]
@@ -661,7 +685,10 @@ def _project_to_toml(
         }
 
     doc["loss_model"] = {
-        "module_w_dc": float(answers.module_w_dc),
+        # Never a default, never 0: absent reads as "required" downstream
+        # (`tnv analyze` refuses to run the loss model without it).
+        **({"module_w_dc": float(answers.module_w_dc)}
+           if answers.module_w_dc and answers.module_w_dc > 0 else {}),
         "specific_yield_kwh_per_kw": float(
             answers.specific_yield_kwh_per_kw,
         ),

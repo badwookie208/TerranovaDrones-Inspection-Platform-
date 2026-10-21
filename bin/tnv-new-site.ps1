@@ -55,7 +55,7 @@ if (-not (Test-Path (Join-Path $installRoot "tnv\__init__.py"))) {
 
 # Resolve customer source — profile (preferred) or ad-hoc
 $customerProfilePath = ""
-$module_w_dc          = 550
+$module_w_dc          = 0        # REQUIRED: no default (every MW and $ figure multiplies by it)
 $specific_yield       = 1800
 $tariff               = 0.05
 $pr                   = 0.83
@@ -80,7 +80,7 @@ with open(r'$customerProfilePath','rb') as f: c=tomllib.load(f)
 out = {
   'name': c.get('identity',{}).get('legal_name',''),
   'logo_path': c.get('branding',{}).get('logo_path',''),
-  'module_w_dc': c.get('technical_defaults',{}).get('module_w_dc',550),
+  'module_w_dc': c.get('technical_defaults',{}).get('module_w_dc',0),
   'specific_yield': c.get('economics_defaults',{}).get('specific_yield_kwh_per_kw',1800),
   'tariff': c.get('economics_defaults',{}).get('tariff_usd_per_kwh',0.05),
   'pr': c.get('economics_defaults',{}).get('performance_ratio',0.83),
@@ -135,6 +135,12 @@ foreach ($d in $subdirs) {
 
 # Build the site.toml with customer-inherited defaults baked in as starting values
 $logoLine = if ($customerLogoPath) { "logo_path = `"$($customerLogoPath -replace '\\','\\\\')`"" } else { 'logo_path = ""' }
+# The nameplate has no default: a profile without it, or an ad-hoc site, stops here.
+if ($module_w_dc -le 0) {
+  Write-Error "Module nameplate (W DC) is required and has no default: set [technical_defaults].module_w_dc in the customer profile, or use tnv wizard site which asks for it. Every MW and $ figure multiplies by it."
+  exit 1
+}
+
 $configContent = @"
 # Site-specific configuration for $SiteName
 # Customer profile: $(if ($CustomerSlug) { "customers/$CustomerSlug/" } else { "(ad-hoc, no profile)" })

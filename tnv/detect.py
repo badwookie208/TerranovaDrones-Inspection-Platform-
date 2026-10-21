@@ -424,9 +424,12 @@ def _same_frame_gate_from_cfg(cfg: dict, site_dir) -> tuple:
     w = ((cfg.get("loss_model", {}) or {}).get("module_w_dc")
          or (cfg.get("array", {}) or {}).get("module_w_dc"))
     if None in (g, v) or not dims or not w:
+        missing = [name for name, ok in (("irradiance", g is not None),
+                                         ("a nonzero measured wind", v is not None),
+                                         ("module geometry", bool(dims)),
+                                         ("the module nameplate (W DC)", bool(w))) if not ok]
         return DEFAULT_SAME_FRAME_EXCESS_K, (
-            "same-frame gate: site does not supply irradiance, a nonzero "
-            "measured wind and module geometry, so the flat "
+            "same-frame gate: site does not supply " + ", ".join(missing) + ", so the flat "
             f"{DEFAULT_SAME_FRAME_EXCESS_K} K derived at another site is used")
     short_m, long_m = dims
     eta = derated_efficiency(float(w) / (float(long_m) * float(short_m) * 1000.0))

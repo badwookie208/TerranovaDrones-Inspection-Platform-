@@ -234,3 +234,31 @@ def test_worker_emits_log_lines_per_stage(qtbot, tmp_path, monkeypatch):
     assert any("Detect: complete" in line for line in received)
     assert any("Analyze: starting" in line for line in received)
     assert any("Report: complete" in line for line in received)
+
+
+def test_a_site_toml_without_a_nameplate_is_refused_before_detect(qtbot, tmp_path, monkeypatch):
+    """🔴 Silent-failure review: Submit and Run accepted a site Analyze would
+    refuse an hour later. The gate runs before Detect; Detect never starts;
+    the operator sees the message naming the field."""
+    from tnv.errors import OperatorFacingError
+
+    results = _patch_solar_pipeline(monkeypatch)
+    (tmp_path / "site.toml").write_text(
+        '[site]\nname = "x"\n[loss_model]\ntariff_usd_per_kwh = 0.05\n', encoding="utf-8")
+    worker = ProcessWorker(tmp_path, "solar")
+    with qtbot.waitSignal(worker.failed, timeout=5000) as blocker:
+        worker.start()
+    assert blocker.args[0] == "OperatorFacingError"
+    assert "module_w_dc" in blocker.args[1] and "no default" in blocker.args[1]
+    assert results == {}                                   # Detect never ran
+
+
+def test_a_site_toml_with_a_nameplate_runs_and_a_site_dir_without_one_is_detects_problem(
+    qtbot, tmp_path, monkeypatch,
+):
+    results = _patch_solar_pipeline(monkeypatch)
+    (tmp_path / "site.toml").write_text('[loss_model]\nmodule_w_dc = 405\n', encoding="utf-8")
+    worker = ProcessWorker(tmp_path, "solar")
+    with qtbot.waitSignal(worker.finished_work, timeout=5000):
+        worker.start()
+    assert set(results) == {"detect", "analyze", "report"}

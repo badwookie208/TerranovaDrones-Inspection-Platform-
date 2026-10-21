@@ -41,6 +41,7 @@ from tnv.agriculture import run as agriculture_run
 from tnv.analyze import run as analyze_run
 from tnv.detect import run as detect_run
 from tnv.methane import run as methane_run
+from tnv.nameplate import require_module_nameplate
 from tnv.report import generate as report_generate
 from tnv.substation import run as substation_run
 
@@ -97,12 +98,30 @@ class ProcessWorker(PipelineWorker):
 
     def _run_solar(self) -> dict:
         results: dict[str, object] = {}
+        # 🔴 The nameplate gate runs HERE, before an hour of Detect: Analyze
+        # would refuse the same site after it (silent-failure review
+        # 2026-10-20). A site dir with no site.toml is Detect's own error
+        # to report; a site.toml that cannot be parsed is too.
+        self._require_nameplate()
         self._run_stage("Detect", detect_run, results)
         self._check_cancel()
         self._run_stage("Analyze", analyze_run, results)
         self._check_cancel()
         self._run_stage("Report", report_generate, results)
         return results
+
+    def _require_nameplate(self) -> None:
+        import tomllib
+
+        path = self._site_dir / "site.toml"
+        if not path.is_file():
+            return
+        try:
+            with open(path, "rb") as fh:
+                cfg = tomllib.load(fh)
+        except (OSError, ValueError):
+            return                                   # Detect reports an unreadable site.toml
+        require_module_nameplate(cfg)
 
     def _run_domain(self, stage_label: str, orchestrator) -> dict:
         results: dict[str, object] = {}

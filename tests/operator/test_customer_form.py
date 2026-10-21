@@ -19,6 +19,7 @@ from terranova_operator.services.customer_write import (
 def test_form_opens_in_create_mode(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert dialog.is_create_mode()
     assert dialog._slug.isReadOnly() is False
     assert dialog.windowTitle() == "New customer"
@@ -27,6 +28,7 @@ def test_form_opens_in_create_mode(qtbot, tmp_path):
 def test_legal_name_auto_derives_slug_in_create_mode(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Acme Energy Holdings")
     assert dialog._slug.text() == "acme-energy-holdings"
 
@@ -34,6 +36,7 @@ def test_legal_name_auto_derives_slug_in_create_mode(qtbot, tmp_path):
 def test_user_edit_freezes_slug_auto_derivation(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Acme Energy")
     # Simulate the user editing the slug manually.
     dialog._slug.setText("my-acme")
@@ -45,6 +48,7 @@ def test_user_edit_freezes_slug_auto_derivation(qtbot, tmp_path):
 def test_save_writes_customer_toml(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Save Path Co")
     dialog._total_capacity_mw.setValue(150.0)
     dialog._inspection_cadence.setCurrentIndex(1)  # semi-annual
@@ -64,6 +68,7 @@ def test_save_writes_customer_toml(qtbot, tmp_path):
 def test_save_blocks_when_legal_name_missing(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._on_save()
     assert "Legal name is required" in dialog._status_label.text()
     assert not customer_toml_path(tmp_path, "").is_file()
@@ -73,6 +78,7 @@ def test_save_blocks_when_slug_collides_in_create(qtbot, tmp_path):
     make_synthetic_customer(tmp_path, "acme")
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Acme Original")
     # Slug auto-derives to "acme-original"; rewrite to collide.
     dialog._slug.setText("acme")
@@ -90,6 +96,7 @@ def test_edit_mode_locks_slug_and_loads_existing(qtbot, tmp_path):
     )
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="acme")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert not dialog.is_create_mode()
     assert dialog._slug.isReadOnly() is True
     assert dialog._legal_name.text() == "Acme Holdings LLC"
@@ -103,6 +110,7 @@ def test_edit_saves_back_with_updates(qtbot, tmp_path):
     )
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="acme")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Updated Name")
     dialog._on_save()
 
@@ -119,6 +127,7 @@ def test_edit_saves_back_with_updates(qtbot, tmp_path):
 def test_activity_tab_present_in_both_modes(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     titles = [dialog._tabs.tabText(i) for i in range(dialog._tabs.count())]
     assert "Activity" in titles
 
@@ -126,6 +135,7 @@ def test_activity_tab_present_in_both_modes(qtbot, tmp_path):
 def test_activity_tab_empty_state_in_create_mode(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert "Save first" in dialog._activity_intro.text()
     assert dialog._activity_table.rowCount() == 0
 
@@ -146,6 +156,7 @@ def test_activity_tab_populates_from_audit_log_in_edit_mode(
 
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="acme")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert dialog._activity_table.rowCount() == 2
     # Most-recent first → row 0 is the edit, row 1 is the create.
     assert dialog._activity_table.item(0, 1).text() == "customer.edited"
@@ -166,6 +177,7 @@ def test_form_has_all_section_tabs(qtbot, tmp_path):
     Activity = 12 tabs."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     titles = [dialog._tabs.tabText(i) for i in range(dialog._tabs.count())]
     expected = [
         "Identity", "Contacts", "Portfolio",
@@ -179,6 +191,7 @@ def test_form_has_all_section_tabs(qtbot, tmp_path):
 def test_technical_defaults_round_trip(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Technical Co")
     dialog._mlpe_vendor.setText("Tigo")
     dialog._scada_platform.setText("Locus")
@@ -201,6 +214,7 @@ def test_technical_defaults_round_trip(qtbot, tmp_path):
 def test_economics_defaults_round_trip(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Econ Co")
     dialog._tariff_usd_per_kwh.setValue(0.068)
     dialog._specific_yield_kwh_per_kw.setValue(1950.0)
@@ -219,6 +233,7 @@ def test_economics_defaults_round_trip(qtbot, tmp_path):
 def test_branding_reports_round_trip(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Brand Co")
     dialog._logo_path.setText("logo.png")
     dialog._co_brand_on_cover.setChecked(False)
@@ -247,6 +262,7 @@ def test_branding_writes_formats_as_toml_array(qtbot, tmp_path):
     import tomllib
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Brand Shape Co")
     dialog._report_formats.setText("pdf, kml")
     dialog._on_save()
@@ -266,6 +282,7 @@ def test_branding_writes_override_iec_under_severity_thresholds(
     import tomllib
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Severity Co")
     dialog._override_iec_defaults.setChecked(True)
     dialog._on_save()
@@ -278,6 +295,7 @@ def test_branding_writes_override_iec_under_severity_thresholds(
 def test_operations_round_trip(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Ops Co")
     dialog._site_access_notes.setText("badge required at front gate")
     dialog._preflight_notification_to.setText("ops@customer.com")
@@ -303,6 +321,7 @@ def test_operations_round_trip(qtbot, tmp_path):
 def test_compliance_round_trip(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Comp Co")
     dialog._require_iec_62446_3.setChecked(False)
     dialog._additional_standards.setText("UL 1703, NEC 690")
@@ -326,6 +345,7 @@ def test_compliance_writes_additional_standards_as_toml_array(
     import tomllib
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Std Co")
     dialog._additional_standards.setText("UL 1703, NEC 690")
     dialog._on_save()
@@ -340,6 +360,7 @@ def test_notes_round_trip_multiline(qtbot, tmp_path):
     transcript. The text gets stripped on save."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Notes Co")
     dialog._onboarding_summary.setPlainText(
         "Two-paragraph summary.\nSecond paragraph with detail."
@@ -368,6 +389,7 @@ def test_substation_nerc_cip_blank_skips_toml_block(qtbot, tmp_path):
     import tomllib
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Solar Only Co")
     # Default NERC CIP combo index = 0 = "(blank — skip block)"
     dialog._on_save()
@@ -380,6 +402,7 @@ def test_substation_nerc_cip_set_writes_toml_block(qtbot, tmp_path):
     import tomllib
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._legal_name.setText("Substation Co")
     for i in range(dialog._nerc_cip_default.count()):
         if dialog._nerc_cip_default.itemData(i) == "BCSI":
@@ -414,6 +437,7 @@ def test_substation_clearing_nerc_cip_removes_block(qtbot, tmp_path):
 
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="changing-co")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._nerc_cip_default.setCurrentIndex(0)  # blank
     dialog._on_save()
 
@@ -428,6 +452,7 @@ def test_substation_nerc_cip_hint_is_visible(qtbot, tmp_path):
     so operators understand what a blank value means."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert dialog._nerc_cip_hint.is_visible() is True
     assert "Leave blank" in dialog._nerc_cip_hint.text()
 
@@ -477,6 +502,7 @@ def test_legacy_customer_toml_loads_with_defaults(qtbot, tmp_path):
     make_synthetic_customer(tmp_path, "legacy", legal_name="Legacy Co")
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="legacy")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     # The new tab widgets are present + populated from defaults:
     assert dialog._module_technology.currentData() == "monocrystalline"
     assert dialog._tariff_usd_per_kwh.value() == pytest.approx(0.052)
@@ -549,6 +575,7 @@ def test_naics_default_solar_has_no_stewardship_hint(qtbot, tmp_path):
     onboarding."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert dialog._naics.text() == "221114"
     assert dialog._naics_stewardship_hint.is_visible() is False
 
@@ -556,6 +583,7 @@ def test_naics_default_solar_has_no_stewardship_hint(qtbot, tmp_path):
 def test_naics_blank_has_no_stewardship_hint(qtbot, tmp_path):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._naics.setText("")
     assert dialog._naics_stewardship_hint.is_visible() is False
 
@@ -577,6 +605,7 @@ def test_naics_stewardship_prefixes_trigger_hint(qtbot, tmp_path, naics_code):
     is acceptable since the callout is informational, not a block."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._naics.setText(naics_code)
     assert dialog._naics_stewardship_hint.is_visible() is True
     assert "stewardship mode" in dialog._naics_stewardship_hint.text()
@@ -596,6 +625,7 @@ def test_non_stewardship_naics_does_not_trigger_hint(
 ):
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._naics.setText(naics_code)
     assert dialog._naics_stewardship_hint.is_visible() is False
 
@@ -605,6 +635,7 @@ def test_naics_hint_clears_when_operator_corrects_code(qtbot, tmp_path):
     not leave a stale message in place."""
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._naics.setText("211110")
     assert dialog._naics_stewardship_hint.is_visible() is True
     dialog._naics.setText("221114")
@@ -627,6 +658,7 @@ def test_naics_hint_loads_with_edit_mode_payload(qtbot, tmp_path):
 
     dialog = CustomerFormDialog(tmp_path, slug_to_edit="oilgas")
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     assert dialog._naics.text() == "211110"
     assert dialog._naics_stewardship_hint.is_visible() is True
 
@@ -639,6 +671,7 @@ def test_gui_naics_hint_uses_canonical_text(qtbot, tmp_path):
     from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT
     dialog = CustomerFormDialog(tmp_path)
     qtbot.addWidget(dialog)
+    dialog._module_w_dc.setValue(405.0)          # required; no default
     dialog._naics.setText("211110")
     assert dialog._naics_stewardship_hint.text() == STEWARDSHIP_CALLOUT_TEXT
 
@@ -672,7 +705,8 @@ def test_cli_wizard_uses_canonical_callout_text(tmp_path, capsys):
         try:
             return next(answers)
         except StopIteration:
-            return ""
+            # Every default accepted — except the nameplate, which has none.
+            return "405" if "module_w_dc" in _msg else ""
 
     run_wizard(
         repo_root=tmp_path,
@@ -681,3 +715,54 @@ def test_cli_wizard_uses_canonical_callout_text(tmp_path, capsys):
     )
     out = capsys.readouterr().out
     assert STEWARDSHIP_CALLOUT_TEXT in out
+
+
+def test_the_nameplate_opens_as_required_and_blocks_the_save(qtbot, tmp_path):
+    """🔴 The spin box used to open at 550 W, and that number multiplied into
+    every MW and $ figure of every customer whose datasheet nobody read."""
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    assert dialog._module_w_dc.value() == 0.0
+    assert dialog._module_w_dc.specialValueText() == "required"
+    dialog._legal_name.setText("No Nameplate Co")
+    dialog._on_save()
+    assert "Module nameplate (W DC) is required" in dialog._status_label.text()
+    assert not customer_toml_path(tmp_path, "no-nameplate-co").is_file()
+    dialog._module_w_dc.setValue(405.0)
+    dialog._on_save()
+    payload = load_payload(tmp_path, "no-nameplate-co")
+    assert payload is not None and payload.module_w_dc == 405.0
+
+
+def test_a_customer_file_without_a_nameplate_loads_as_required_not_550(qtbot, tmp_path):
+    from tests.operator.conftest import make_synthetic_customer as _mk
+
+    _mk(tmp_path, "legacy-co")                       # the synthetic file has no nameplate
+    dialog = CustomerFormDialog(tmp_path, slug_to_edit="legacy-co")
+    qtbot.addWidget(dialog)
+    assert dialog._module_w_dc.value() == 0.0 and dialog._module_w_dc.text() == "required"
+
+
+def test_editing_a_legacy_customer_without_a_nameplate_is_blocked_until_one_is_typed(qtbot, tmp_path):
+    """Edit mode too: a customer onboarded before the field was required
+    cannot be re-saved without one — else every legacy file would keep
+    pricing on nothing, and the form would be the one place that let it."""
+    from tests.operator.conftest import make_synthetic_customer as _mk
+
+    _mk(tmp_path, "legacy-co", legal_name="Legacy Co")
+    before = customer_toml_path(tmp_path, "legacy-co").read_text(encoding="utf-8")
+    dialog = CustomerFormDialog(tmp_path, slug_to_edit="legacy-co")
+    qtbot.addWidget(dialog)
+    dialog._on_save()                                   # the spin box untouched
+    assert "Module nameplate (W DC) is required" in dialog._status_label.text()
+    assert customer_toml_path(tmp_path, "legacy-co").read_text(encoding="utf-8") == before
+    dialog._module_w_dc.setValue(405.0)
+    dialog._on_save()
+    assert load_payload(tmp_path, "legacy-co").module_w_dc == 405.0
+
+
+def test_the_legal_name_is_checked_before_the_nameplate(qtbot, tmp_path):
+    dialog = CustomerFormDialog(tmp_path)
+    qtbot.addWidget(dialog)
+    dialog._on_save()                                   # both blank
+    assert "Legal name is required" in dialog._status_label.text()

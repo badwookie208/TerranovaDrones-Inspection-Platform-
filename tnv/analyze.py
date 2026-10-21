@@ -63,6 +63,7 @@ from .cluster import (
 )
 from . import suppression
 from .detect import _is_publishable_model_version
+from .nameplate import require_module_nameplate
 from .preflight import PreflightGateError, enforce_preflight_gate
 from .production_loss import LossModel, compute_per_anomaly_loss, summarize
 from .classify import _load_thresholds
@@ -377,8 +378,15 @@ def run(site_dir: Path) -> dict:
     )
 
     # 2. Production loss
+    # 🔴 No default, ever. Every kW, MWh and $ figure in the report
+    # multiplies by this number, and a default of 550 W sat silently behind
+    # Permian's 405 W modules. A missing nameplate is a missing fact about
+    # the site; say so and stop (owner's call 2026-10-20). The worker runs
+    # the same gate BEFORE Detect, so this is the backstop for `tnv analyze`
+    # run by hand on a site.toml edited since.
+    nameplate = require_module_nameplate(cfg)
     lm = LossModel(
-        module_w_dc=float(cfg["loss_model"]["module_w_dc"]),
+        module_w_dc=nameplate,
         specific_yield_kwh_per_kw=float(cfg["loss_model"]["specific_yield_kwh_per_kw"]),
         tariff_usd_per_kwh=float(cfg["loss_model"]["tariff_usd_per_kwh"]),
         performance_ratio=float(cfg["loss_model"].get("performance_ratio", 0.83)),

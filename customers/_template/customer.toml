@@ -43,7 +43,7 @@ storm_response_oncall = false      # Are we on their storm-response call list?
 [technical_defaults]
 # Site-level may override. These cover the most common case in this customer's fleet.
 module_technology     = "monocrystalline"   # mono / poly / thinfilm
-module_w_dc           = 550                 # Nameplate per module
+# module_w_dc         = 405                 # REQUIRED, no default: nameplate W DC per module from the datasheet (every MW and $ figure multiplies by it)
 mounting              = "fixed-tilt"        # fixed-tilt / single-axis / dual-axis
 dc_architecture       = "string-inverter"   # string / central / micro
 module_level_monitoring = false

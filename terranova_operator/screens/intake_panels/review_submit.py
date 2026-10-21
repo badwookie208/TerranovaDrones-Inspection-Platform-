@@ -28,6 +28,7 @@ from terranova_operator.screens.intake_panels._base import (
     make_section_header,
 )
 from tnv.acquisition_check import check_acquisition
+from tnv.nameplate import nameplate_from
 
 from terranova_operator.services.intake_draft import (
     IntakeDraft,
@@ -229,5 +230,18 @@ class ReviewSubmitPanel(IntakePanelBase):
                 self, "Submit failed", f"Could not write site.toml: {exc}"
             )
             return
-        self._status_label.setText(f"Submitted to {path}")
+        note = ""
+        try:
+            import tomllib
+
+            with open(path, "rb") as fh:
+                written = tomllib.load(fh)
+        except (OSError, ValueError):
+            written = {}
+        if nameplate_from(written) is None:
+            # Said HERE, at Submit, not after an hour of Detect: the worker
+            # will refuse this site. The fix is on the customer record.
+            note = (" — ⚠️ no module nameplate: Run will stop before Detect. Open the "
+                    "customer record, fill 'Module nameplate (W DC)', save, and Submit again.")
+        self._status_label.setText(f"Submitted to {path}{note}")
         self.submitted.emit(self._current_draft.short_id)
