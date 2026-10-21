@@ -156,6 +156,22 @@ rank's share of the queue (the top 100 of a 500-item sortie is a fifth of
 the queue and a third of a three-rank sample), so the mean is NOT the
 queue mean until it is re-weighted by rank.
 
+The queue mean (from 2026-10-21) — re-weighted by rank band
+-----------------------------------------------------------
+The pooled mean is the SAMPLE's mean: it weights each rank by the items
+timed there. The owner's 072 plan times ~35 items at each of three ranks,
+so the top band is a third of the sample and a fifth of the queue, and the
+top is where the 29–58 % confirm-and-classify items are — about +16 % on
+the pooled mean in the review's probe. When the site has a queue file the
+report also prints the QUEUE-weighted mean: the queue is split into equal
+rank bands (five by default, ``--rank-bands``), each band's mean is taken
+from the verdicts timed in it, and the bands are weighted by their share of
+the queue. With every band held (10+ timed verdicts) that is the costing
+figure for this queue; with some bands untimed or thin it is printed as
+PARTIAL with the share of the queue it covers, and the pooled mean stays
+labelled the sample's. Ranks come from the queue file's item order; a timed
+item not in the queue (an earlier detect run's id) is counted and left out.
+
 Who pressed the keys (from 2026-10-20)
 --------------------------------------
 ``actor`` (``operator:<git user.email or USERNAME>``) is counted per
@@ -794,6 +810,93 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
     return out
 
 
+#: Equal rank bands the queue is split into for the queue-weighted mean.
+DEFAULT_RANK_BANDS = 5
+
+
+def queue_ranks(site_dir: Path) -> Optional[dict]:
+    """``{"n": queue length, "rank_of": {detection_id: 0-based rank}}`` from
+    ``review_queue/queue.json`` (items are stored in rank order), or ``None``
+    when there is no readable queue."""
+    p = site_dir / REVIEW_QUEUE_DIRNAME / REVIEW_QUEUE_FILENAME
+    if not p.is_file():
+        return None
+    try:
+        data = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    items = data.get("items") if isinstance(data, dict) else None
+    if not isinstance(items, list) or not items:
+        return None
+    rank_of = {}
+    for i, it in enumerate(items):
+        did = it.get("detection_id") if isinstance(it, dict) else None
+        if did is not None:
+            rank_of.setdefault(str(did), i)
+    return {"n": len(items), "rank_of": rank_of}
+
+
+def rank_weighted(items: dict, ranks: Optional[dict], bands: int = DEFAULT_RANK_BANDS) -> dict:
+    """The costing mean re-weighted by the QUEUE's rank mix.
+
+    A rank-spread sample weights each rank by the items timed there: 35
+    items at each of three ranks give the top band a third of the sample
+    when it is a fifth of the queue, and the top of a 072 queue is 29–58 %
+    confirm-and-classify against 2–6 % below — about +16 % on the pooled
+    mean in the review's probe (measurement review of #892). The queue is
+    split into ``bands`` equal rank bands; each band's mean is working
+    seconds ÷ verdict items timed in it; the queue-weighted mean is Σ band
+    share × band mean over the bands that hold at least
+    :data:`MIN_INTERVALS_FOR_RATES` timed verdicts, renormalised to the
+    share those bands cover. ``status`` is ``measured`` when every band is
+    held (the figure is this queue's mean), ``partial`` when some are
+    (printed with the share covered and the bands untimed or thin) and
+    ``not_computable`` when none. Timed items not in the queue (ids from
+    an earlier detect run) are counted as ``n_unranked`` and left out.
+    """
+    out = {"bands": [], "n_bands": int(bands), "queue_n": None, "weighted_mean_s": None,
+           "hours_per_1000_verdicts": None, "covered_share": 0.0, "status": "not_computable",
+           "n_unranked": 0, "n_ranked": 0}
+    if not ranks or not ranks.get("n") or bands < 1:
+        return out
+    n = int(ranks["n"])
+    rank_of = ranks.get("rank_of") or {}
+    out["queue_n"] = n
+    agg = [[0.0, 0] for _ in range(bands)]
+    for did, r in items.items():
+        if not r.get("verdict"):
+            continue
+        rank = rank_of.get(str(did))
+        if rank is None:
+            out["n_unranked"] += 1
+            continue
+        out["n_ranked"] += 1
+        b = min(bands - 1, int(rank) * bands // n)
+        agg[b][0] += r["seconds"]
+        agg[b][1] += 1
+    covered = 0.0
+    weighted = 0.0
+    for b in range(bands):
+        lo, hi = b * n // bands, (b + 1) * n // bands
+        share = (hi - lo) / n
+        seconds, verdicts = agg[b]
+        mean = seconds / verdicts if verdicts else None
+        status = ("measured" if verdicts >= MIN_INTERVALS_FOR_RATES
+                  else "thin" if verdicts else "untimed")
+        out["bands"].append({"band": b + 1, "rank_from": lo, "rank_to": hi - 1, "share": share,
+                             "verdicts": verdicts, "seconds": seconds, "mean_s": mean,
+                             "status": status})
+        if status == "measured":
+            covered += share
+            weighted += share * mean
+    if covered > 0:
+        out["weighted_mean_s"] = weighted / covered
+        out["hours_per_1000_verdicts"] = out["weighted_mean_s"] * 1000.0 / 3600.0
+        out["covered_share"] = covered
+        out["status"] = "measured" if all(b["status"] == "measured" for b in out["bands"]) else "partial"
+    return out
+
+
 def verdicts_by_actor(adjudications: dict[str, dict]) -> list[dict]:
     """``[{"actor": str | None, "verdicts": n}, ...]``, most verdicts first;
     ``None`` is "no actor recorded" (every verdict before 2026-10-20)."""
@@ -813,10 +916,13 @@ def adjudication_throughput(
     session_gap_s: float = DEFAULT_SESSION_GAP_S,
     gaps: tuple = SENSITIVITY_GAPS_S,
     keypress_log: Optional[dict] = None,
+    queue_ranks: Optional[dict] = None,
+    rank_bands: int = DEFAULT_RANK_BANDS,
 ) -> dict:
     """Pure: the full report as a dict. See the module docstring.
     ``keypress_log`` is :func:`tnv.keypress_log.read_keypress_log`'s result
-    (or ``None`` for a file measured from its records alone)."""
+    (or ``None`` for a file measured from its records alone);
+    ``queue_ranks`` is :func:`queue_ranks`'s (or ``None`` without a queue)."""
     tk = timed_keypresses(adjudications, keypress_log)
     presses = tk["keypresses"]
     intervals, n_timelines = _intervals_per_actor(presses)
@@ -853,6 +959,8 @@ def adjudication_throughput(
         },
         "rekeys": rekeys(presses, intervals, session_gap_s),
         "ci": ci,
+        "rank_weighted": (rank_weighted(items, queue_ranks, rank_bands)
+                          if head["status"] != "not_measurable" else None),
         "first_timed_utc": presses[0]["ts"].isoformat() if presses else None,
         "last_timed_utc": presses[-1]["ts"].isoformat() if presses else None,
         "headline": head,
@@ -978,9 +1086,32 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
     L.append(f"hours per 1,000 verdicts    {_fmt(h['hours_per_1000_verdicts'], digits=2):>8}"
              + (f"   (band {_fmt(ci['low'] * 1000.0 / 3600.0)} – {_fmt(ci['high'] * 1000.0 / 3600.0)}{band_tag})"
                 if ci.get("low") is not None else ""))
+    rw = report.get("rank_weighted") or {}
+    if rw.get("status") in ("measured", "partial"):
+        if rw["status"] == "measured":
+            tag = "← the costing figure for THIS queue (every band held)"
+        else:
+            missing = ", ".join(f"{b['band']}" + (" thin" if b["status"] == "thin" else "")
+                                for b in rw["bands"] if b["status"] != "measured")
+            tag = (f"PARTIAL: covers {100.0 * rw['covered_share']:.0f} % of the queue — band(s) {missing}"
+                   " not held; the mean above is the SAMPLE's")
+        L.append(f"queue-weighted mean ({rw['n_bands']} rank bands) {_fmt(rw['weighted_mean_s']):>8} s"
+                 f"   hours per 1,000 {_fmt(rw['hours_per_1000_verdicts'], digits=2)}   {tag}")
+        L.append("  by band: " + " · ".join(
+            f"ranks {b['rank_from']}–{b['rank_to']}: "
+            + (f"{_fmt(b['mean_s'])} s ({b['verdicts']:,})" if b["mean_s"] is not None else "untimed")
+            + (" thin" if b["status"] == "thin" else "")
+            for b in rw["bands"])
+            + (f"   ({rw['n_unranked']:,} timed items not in the queue, left out)" if rw["n_unranked"] else ""))
+    elif rw.get("queue_n"):
+        L.append(f"queue-weighted mean ({rw['n_bands']} rank bands)   not computable: no band holds"
+                 f" {MIN_INTERVALS_FOR_RATES} timed verdicts — the mean above is the SAMPLE's, not the queue's")
     if queue_size:
-        hrs = h["mean_s_per_verdict"] * queue_size / 3600.0
-        L.append(f"hours for this queue        {_fmt(hrs, digits=1):>8}   ({queue_size:,} items; first items and breaks NOT included)")
+        per = (rw["weighted_mean_s"] if rw.get("status") == "measured" else h["mean_s_per_verdict"])
+        hrs = per * queue_size / 3600.0
+        basis = "queue-weighted" if rw.get("status") == "measured" else "sample"
+        L.append(f"hours for this queue        {_fmt(hrs, digits=1):>8}   ({queue_size:,} items at the {basis} mean;"
+                 " first items and breaks NOT included)")
     L.append(f"verdicts per hour (in session) {_fmt(h['verdicts_per_hour']):>5}")
     L.append(f"median seconds (typical item, NOT for costing) {_fmt(h['median_s_per_verdict'])}"
              f"   p75 {_fmt(h['p75_s_per_verdict'])}   p90 {_fmt(h['p90_s_per_verdict'])}")
@@ -1064,6 +1195,9 @@ def cli(argv: Optional[list] = None) -> int:
     ap.add_argument("--session-gap-s", type=float, default=DEFAULT_SESSION_GAP_S,
                     help="an interval longer than this is a break, not a verdict "
                          f"(default {DEFAULT_SESSION_GAP_S:.0f}; the table shows the others)")
+    ap.add_argument("--rank-bands", type=int, default=DEFAULT_RANK_BANDS,
+                    help="equal rank bands the queue is split into for the queue-weighted mean "
+                         f"(default {DEFAULT_RANK_BANDS})")
     ap.add_argument("--json", action="store_true", help="print the report as JSON")
     args = ap.parse_args(argv)
 
@@ -1078,7 +1212,9 @@ def cli(argv: Optional[list] = None) -> int:
     header = _read_json(path)
     label = (header.get("site_short_id") if isinstance(header, dict) else None) or args.site_dir.name
     report = adjudication_throughput(adjudications, session_gap_s=args.session_gap_s,
-                                     keypress_log=read_keypress_log(args.site_dir))
+                                     keypress_log=read_keypress_log(args.site_dir),
+                                     queue_ranks=queue_ranks(args.site_dir),
+                                     rank_bands=max(1, args.rank_bands))
     if args.json:
         print(json.dumps(report, indent=2, default=str))
     else:

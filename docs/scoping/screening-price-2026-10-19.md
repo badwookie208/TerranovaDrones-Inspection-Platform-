@@ -138,7 +138,11 @@ photographed 405 W.
   printed. ⚠️ A rank-spread sample's pooled mean weights ranks by items
   timed, NOT by queue share (top-100 = 1/5 of a sortie, 1/3 of the sample
   ⇒ ~+16 % on the point estimate in the probe) — re-weight by rank before
-  quoting it as the queue mean (post-stratification not built). Still to do, the owner's step: time ~100 verdicts on 072
+  quoting it as the queue mean (post-stratification: see the next sentence). ✅ 2026-10-21 the report also prints the QUEUE-weighted mean
+  (`--rank-bands`, default 5 equal rank bands from queue.json's order; Σ band
+  share × band mean over bands holding ≥ 10 timed verdicts; MEASURED when
+  every band is held, else PARTIAL with the share covered) — the figure to
+  cost a queue from; the pooled mean is the SAMPLE's. Still to do, the owner's step: time ~100 verdicts on 072
   **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
   ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
   queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499

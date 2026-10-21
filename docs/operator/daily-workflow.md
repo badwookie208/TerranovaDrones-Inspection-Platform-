@@ -411,8 +411,11 @@ more) when there are five or more, else over items and marked OPTIMISTIC;
 below fifteen sittings even the sittings band is marked ROUGH. A pause
 shorter than 15 minutes does not end a sitting, so take a real break between
 the ranks you time if you want them counted apart. Quote a range from a
-sittings band only, and remember a rank-spread sample's mean is not the
-queue's mean. After
+sittings band only. A rank-spread sample's mean is not the queue's mean:
+the report also prints a queue-weighted mean, the queue split into five
+rank bands and each band weighted by its share of the queue — the figure
+to cost this queue from once every band holds ten timed verdicts, printed
+PARTIAL until then. After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
 MEAN seconds per verdict, hours per 1,000 verdicts, and a table of how
 those move with the break threshold, because a four-minute look at the
