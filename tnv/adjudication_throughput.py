@@ -940,12 +940,16 @@ def rank_weighted(items: dict, ranks: Optional[dict], bands: int = DEFAULT_RANK_
         out["same_as_pooled"] = abs(mean - pooled_mean) <= 0.005 * pooled_mean
     # A band on the weighted figure: items resampled WITHIN each band, the
     # same re-weighting applied — OPTIMISTIC (items as independent units).
+    # Verdict items and cleared items are resampled SEPARATELY within a
+    # band so every resample keeps the band's verdict count — else a band
+    # at the 10-verdict floor drops out of its own resamples and the band
+    # mixes two figures (review re-check 2026-10-21).
     rng = random.Random(seed)
+    split = [([x for x in pb if x[1]], [x for x in pb if not x[1]]) for pb in per_band]
     means: list[float] = []
-    attempts = 0
-    while len(means) < resamples and attempts < 2 * resamples:
-        attempts += 1
-        draw = [rng.choices(pb, k=len(pb)) if pb else [] for pb in per_band]
+    for _ in range(resamples):
+        draw = [(rng.choices(v, k=len(v)) if v else []) + (rng.choices(c, k=len(c)) if c else [])
+                for v, c in split]
         m, _c = _weighted(draw)
         if m is not None:
             means.append(m)
@@ -1169,6 +1173,9 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         L.append("  (corrects the mix BETWEEN bands only: a cluster at the top of a band still reads high where the"
                  " classify share falls across the band; a SYSTEMATIC sample — every ~5th item — is the plan that"
                  " makes this the queue's figure)")
+        if rw.get("stale_queue"):
+            L.append(f"  ⚠️ {rw['n_unranked']:,} timed items are not in the queue file and only {rw['n_ranked']:,} are:"
+                     " the queue was re-captured after most of the timing — the bands above rank the few that remain")
     elif rw.get("queue_n"):
         if rw.get("stale_queue"):
             L.append(f"queue-weighted mean ({rw['n_bands']} rank bands)   not computable: {rw['n_unranked']:,} timed"

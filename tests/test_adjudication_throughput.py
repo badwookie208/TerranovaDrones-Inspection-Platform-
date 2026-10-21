@@ -1249,6 +1249,27 @@ def test_a_timed_item_not_in_the_queue_is_counted_and_a_re_captured_queue_is_nam
     assert "the queue was re-captured after the timing, so ranks are unknown" in format_report(r)
 
 
+def test_the_band_keeps_each_bands_verdict_count_and_a_stale_queue_is_said_even_when_bands_are_held():
+    """Re-check: a band at the 10-verdict floor with clears used to drop out
+    of its own resamples (the upper edge equalled the point estimate); and a
+    mostly re-captured queue was named only when nothing was computable."""
+    from tnv.adjudication_throughput import rank_weighted
+
+    items = {f"v{i}": {"seconds": 20.0 + i, "verdict": True, "sitting": ("a", 0)} for i in range(10)}
+    items.update({f"c{i}": {"seconds": 30.0, "verdict": False, "sitting": ("a", 0)} for i in range(5)})
+    ranks = {"n": 15, "rank_of": {k: i for i, k in enumerate(items)}}
+    rw = rank_weighted(items, ranks, 1)
+    assert rw["status"] == "measured" and rw["low"] < rw["weighted_mean_s"] < rw["high"]
+    assert rw["high"] > rw["weighted_mean_s"] + 0.5           # the point estimate is inside, not the edge
+    adj, ranks = _systematic()
+    t0 = datetime.fromisoformat(T0)
+    stale = {"n": 500, "rank_of": {f"r{i}": i for i in range(0, 100, 5)}}   # only 20 of the 100 ids remain
+    r = adjudication_throughput(adj, queue_ranks=stale)
+    rw = r["rank_weighted"]
+    assert rw["stale_queue"] is True and rw["n_unranked"] == 80 and rw["status"] == "partial"
+    assert "the queue was re-captured after most of the timing" in format_report(r)
+
+
 def test_a_thin_band_is_named_and_left_out():
     adj, ranks = _ranked((0, 35, 25.0), (250, 5, 10.0), (450, 35, 9.0))       # band 3 holds 4 timed verdicts
     rw = adjudication_throughput(adj, queue_ranks=ranks)["rank_weighted"]

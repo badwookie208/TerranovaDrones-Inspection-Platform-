@@ -416,7 +416,9 @@ also prints a queue-weighted mean, the queue split into five rank bands
 and each band weighted by its share of the queue — the figure to cost this
 queue from once every band holds ten timed verdicts, printed PARTIAL until
 then. To time a queue, take a SYSTEMATIC sample: key every fifth item
-(about 100 of 500; key one, press Down four times, key the next). Three
+(about 100 of 500; key one, press Down four times, key the next; the
+self-check line then shows how much of each interval the keyed row was
+current, with the four skipped rows inside it). Three
 clusters of 35 at ranks 0, 250 and 450 look spread out but re-weight to
 exactly the sample mean, and a cluster at the very top reads high. After
 a session, `tnv adjudication-throughput sites\<site-id>` prints the
