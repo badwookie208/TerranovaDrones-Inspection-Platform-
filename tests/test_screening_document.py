@@ -237,6 +237,31 @@ def test_a_below_floor_finding_is_flagged_confirm_on_site():
     assert "below the 10 K" in html
 
 
+def test_a_below_floor_finding_s_action_in_the_pdf_reads_verify_on_site_first():
+    """The PDF is the surface the change was made for: the context's action
+    and the class card's note, not only the markdown and the XLSX."""
+    import html as html_mod
+
+    entries = [_entry(1, "multi_cell_hotspot", 7.8, class_source="inspector"),
+               _entry(2, "single_cell_hotspot", 21.0)]
+    cfg = _site_cfg()
+    terms = default_terms(cfg, flight_date="2026-08-11", issued="2026-09-16", doc_id="block-t-screening")
+    ctx = build_context(entries=entries, census=census_from_entries(entries), site_cfg=cfg,
+                        site_dir=Path("C:/nowhere/block-t"), not_looked_for=["Soiling"],
+                        present_but_not_screened=[], reviewed_count=10,
+                        provenance={"Detector": "hotspot_unet-0.4.0-candidate"},
+                        terms=terms, detections={}, generated_on="2026-09-16")
+    actions = {f["rank"]: f["action"] for f in ctx["findings"]}
+    assert actions[1] == "Verify on site; if confirmed: replace module within next O&M window"
+    assert actions[2] == "Replace module within next O&M window"
+    notes = {c["slug"]: c["below_floor_note"] for c in ctx["cards"]}
+    assert notes["multi_cell_hotspot"].endswith("their action reads 'Verify on site' first.")
+    assert notes["single_cell_hotspot"] == ""
+    rendered = html_mod.unescape(
+        build_document_env(REPO).get_template("screening_report.html.j2").render(**ctx))
+    assert 'class="f-action">Verify on site; if confirmed: replace module' in rendered
+
+
 def test_no_dollar_sign_reaches_the_document(doc):
     assert "$" not in doc and "USD" not in doc
 
