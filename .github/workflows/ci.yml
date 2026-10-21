@@ -316,7 +316,9 @@ jobs:
 
   e2e:
     name: playwright (terranova frontend)
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04 on 2026-10-21 and Playwright 1.60 cannot
+    # install Chromium there ("does not support chromium on ubuntu26.04-x64").
+    runs-on: ubuntu-24.04
     needs: changes
     defaults:
       run:
