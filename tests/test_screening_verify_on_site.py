@@ -59,3 +59,27 @@ def test_the_text_report_the_pdf_context_and_the_xlsx_rows_all_say_it():
     rows = list_rows(entries, cards={}, detections={})
     assert [r.action.startswith("Verify on site") for r in rows] == [True, False]
     assert [r.below_floor for r in rows] == [True, False]
+
+
+def test_an_acronym_keeps_its_case_and_a_monitor_action_is_not_sent_to_a_crew():
+    """Code review: "PID-mitigation device" must not become "pID-…", and a
+    monitor action already says it is not a work order — verifying it on
+    site would be the overclaim in the other direction."""
+    pid = _entry("pid", 1.5, action="PID-mitigation device (PV-Offset); review grounding")   # floor 2 K
+    assert suggested_action(pid) == (
+        "Verify on site; if confirmed: PID-mitigation device (PV-Offset); review grounding")
+    mc4 = _entry("junction_box", 1.0, action="Check MC4 connectors and module junction box")
+    assert suggested_action(mc4).startswith("Verify on site; if confirmed: check MC4") or \
+        suggested_action(mc4) == "Check MC4 connectors and module junction box"      # no floor → unchanged
+    monitor = _entry("warm_cell_monitor", 3.5,
+                     action="Monitor; re-inspect next cycle. Below the IEC single-cell threshold — not a work order")
+    assert suggested_action(monitor) == monitor.recommended_action
+    assert suggested_action(_entry("warm_cell_monitor", 3.5, action="monitor only")) == "monitor only"
+
+
+def test_the_basis_line_and_the_action_use_one_verb():
+    from tnv.screening import delta_t_basis_note
+
+    e = _entry("bypass_diode", 7.8)
+    assert "Verify on site before acting." in delta_t_basis_note(e)
+    assert "Confirm" not in delta_t_basis_note(e)

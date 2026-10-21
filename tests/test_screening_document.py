@@ -233,7 +233,7 @@ def test_a_finding_renders_with_display_name_tier_and_crops(doc):
 
 def test_a_below_floor_finding_is_flagged_confirm_on_site():
     html = _html(entries=[_entry(1, "multi_cell_hotspot", 7.8, class_source="inspector")])
-    assert "Confirm on site" in html
+    assert "Verify on site" in html
     assert "below the 10 K" in html
 
 

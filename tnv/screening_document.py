@@ -622,7 +622,7 @@ def build_context(*, entries: Sequence, census: Census, site_cfg: dict,
         "can be re-ordered by whoever plans the work.",
         "The class on an entry is the inspector's where they assigned one and "
         "the detector's otherwise; an entry whose ΔT sits below its class's "
-        "threshold says so and is marked \"confirm on site\".",
+        "threshold says so and is marked \"verify on site\".",
     ]
 
     gloss = {

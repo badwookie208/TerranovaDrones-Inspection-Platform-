@@ -163,7 +163,7 @@ def test_a_basis_finding_is_flagged_with_words_not_only_colour():
     """Colour alone fails a greyscale print and a colour-blind reader."""
     doc = _html([_entry(basis=True)])
     assert 'class="finding flagged"' in doc
-    assert "Confirm on site" in doc
+    assert "Verify on site" in doc
 
 
 def test_a_clean_finding_is_not_flagged(doc):

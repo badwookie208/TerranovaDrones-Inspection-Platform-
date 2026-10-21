@@ -36,6 +36,8 @@ double-gated server-side, and a screening pilot does not need that door opened.
 
 from __future__ import annotations
 
+import functools
+
 import hashlib
 import json
 import logging
@@ -798,8 +800,11 @@ IMAGE_SUBDIR = "images"
 
 #: Class ΔT floors, read from the platform's own IEC-derived config so the
 #: report and the classifier cannot drift onto different numbers.
+@functools.lru_cache(maxsize=None)
 def _class_delta_t_floor(class_slug: "str | None") -> "float | None":
-    """The ΔT at which `class_slug` is defined to begin, or None."""
+    """The ΔT at which `class_slug` is defined to begin, or None. Cached:
+    the config is static for the life of the process and this is read three
+    times per finding per export."""
     if not class_slug:
         return None
     try:
@@ -850,7 +855,7 @@ def delta_t_basis_note(entry) -> "str | None":
     return (
         f"* Basis: {float(dt):.1f} K is below the {floor:.0f} K this class is "
         f"defined to begin at — {who}, not from the temperature threshold. "
-        "Confirm on site before acting."
+        "Verify on site before acting."
     )
 
 
@@ -873,12 +878,18 @@ def suggested_action(entry) -> str:
     verifying for: ``Verify on site; if confirmed: replace module; …``
     (owner's wording, 2026-10-21). At or above the floor the action is the
     class's own, unchanged; a finding with no action at all says ``inspect``
-    as before. Every class, not only the ones that say replace.
+    as before. Every class, not only the ones that say replace — EXCEPT a
+    monitor action: "Monitor; re-inspect next cycle … not a work order"
+    asks nothing of a crew, and sending one to verify it would be the
+    overclaim in the other direction (code review 2026-10-21). The first
+    letter is lower-cased only when the second is lower too, so
+    "PID-mitigation device" does not become "pID-…".
     """
     action = str(getattr(entry, "recommended_action", None) or "inspect")
-    if delta_t_basis_note(entry) is None:
+    if delta_t_basis_note(entry) is None or action.lower().startswith("monitor"):
         return action
-    return f"{VERIFY_ON_SITE}; if confirmed: {action[:1].lower() + action[1:]}"
+    head = action[:1].lower() if action[1:2].islower() else action[:1]
+    return f"{VERIFY_ON_SITE}; if confirmed: {head}{action[1:]}"
 
 
 def plant_address(entry: "ScreeningEntry") -> "Optional[str]":
