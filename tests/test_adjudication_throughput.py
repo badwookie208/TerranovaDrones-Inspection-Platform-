@@ -1143,49 +1143,122 @@ def _ranked(*sittings: tuple, queue_n: int = 500) -> tuple:
     return adj, ranks
 
 
-def test_a_three_rank_sample_is_reweighted_by_the_queue_and_marked_partial():
-    """35 items at ranks 0, 250 and 450 of 500: the sample's mean weights
-    the 25 s top band a third; the queue-weighted mean covers bands 1, 3
-    and 5 (60 % of the queue) and says so."""
+def _systematic(step_rank: int = 5, queue_n: int = 500, seconds=lambda rank: 25.0 if rank < 100 else 9.0) -> tuple:
+    """Every ``step_rank``-th item of the queue, keyed in one sitting with
+    the per-rank seconds given."""
+    t0 = datetime.fromisoformat(T0)
+    adj: dict = {}
+    t = 0.0
+    for k, rank in enumerate(range(0, queue_n, step_rank)):
+        if k:
+            t += seconds(rank)                        # the time spent on THIS item, before its key
+        adj[f"r{rank}"] = {"verdict": "confirmed", "actor": "operator:a",
+                           "keyed_at_utc": (t0 + timedelta(seconds=t)).isoformat()}
+    return adj, {"n": queue_n, "rank_of": {f"r{i}": i for i in range(queue_n)}}
+
+
+def test_three_clusters_re_weight_to_exactly_the_pooled_mean_and_the_report_says_so():
+    """🔴 The measurement review's finding: 35 items at ranks 0, 250 and 450
+    fill three of five equal bands with equal counts, so the "queue-weighted"
+    figure IS the pooled mean, never reads measured, and the report must say
+    re-weighting changed nothing rather than suggest a correction was made."""
     adj, ranks = _ranked((0, 35, 25.0), (250, 35, 10.0), (450, 35, 9.0))
     r = adjudication_throughput(adj, queue_ranks=ranks)
-    assert r["mean_s_per_verdict"] == pytest.approx((34 * 25 + 34 * 10 + 34 * 9) / 102)
     rw = r["rank_weighted"]
     assert rw["status"] == "partial" and rw["covered_share"] == pytest.approx(0.6)
-    assert rw["weighted_mean_s"] == pytest.approx((25.0 + 10.0 + 9.0) / 3)       # equal shares
+    assert rw["weighted_mean_s"] == pytest.approx(r["mean_s_per_verdict"])
+    assert rw["same_as_pooled"] is True
     assert [b["status"] for b in rw["bands"]] == ["measured", "untimed", "measured", "untimed", "measured"]
-    assert [(b["rank_from"], b["rank_to"]) for b in rw["bands"]] == [(0, 99), (100, 199), (200, 299), (300, 399), (400, 499)]
-    text = format_report(r)
-    assert "queue-weighted mean (5 rank bands)     14.7 s   hours per 1,000 4.07   PARTIAL: covers 60 % of the queue — band(s) 2, 4 not held; the mean above is the SAMPLE's" in text
+    text = format_report(r, queue_size=500)
+    assert "PARTIAL: the mean over the bands timed (60 % of the queue), NOT the queue mean — band(s) 2, 4 not held — re-weighting changed NOTHING" in text
     assert "by band: ranks 0–99: 25.0 s (34) · ranks 100–199: untimed · ranks 200–299: 10.0 s (34)" in text
+    assert "a SYSTEMATIC sample" in text
+    assert "(500 items at the SAMPLE mean — not the queue's;" in text
 
 
-def test_every_band_held_makes_the_queue_mean_the_costing_figure_and_the_queue_hours_use_it():
-    adj, ranks = _ranked((0, 12, 25.0), (100, 12, 12.0), (200, 12, 10.0), (300, 12, 9.0), (400, 12, 9.0))
+def test_a_systematic_sample_holds_every_band_and_the_queue_hours_use_the_weighted_mean():
+    adj, ranks = _systematic()                       # 100 items; 20 per band; band 1 = 25 s, the rest 9 s
     r = adjudication_throughput(adj, queue_ranks=ranks)
     rw = r["rank_weighted"]
     assert rw["status"] == "measured" and rw["covered_share"] == pytest.approx(1.0)
-    assert rw["weighted_mean_s"] == pytest.approx((25 + 12 + 10 + 9 + 9) / 5)
-    assert rw["hours_per_1000_verdicts"] == pytest.approx(rw["weighted_mean_s"] * 1000 / 3600)
+    assert [b["verdicts"] for b in rw["bands"]] == [19, 20, 20, 20, 20]      # the first item is untimed
+    assert rw["weighted_mean_s"] == pytest.approx(0.2 * 25.0 + 0.8 * 9.0)   # 12.2: the queue's mix
+    assert r["mean_s_per_verdict"] == pytest.approx((19 * 25.0 + 80 * 9.0) / 99)   # the sample's: 12.07
+    assert rw["same_as_pooled"] is False
+    assert rw["low"] is not None and rw["low"] <= rw["weighted_mean_s"] <= rw["high"]
     text = format_report(r, queue_size=500)
     assert "← the costing figure for THIS queue (every band held)" in text
-    assert "hours for this queue             1.8   (500 items at the queue-weighted mean;" in text
+    assert "band 12.2 – 12.2 s (items within bands; OPTIMISTIC)" in text or "(items within bands; OPTIMISTIC)" in text
+    assert "hours for this queue             1.7   (500 items at the queue-weighted mean; 1.7 at the sample mean;" in text
 
 
-def test_a_thin_band_is_named_and_left_out_and_an_unranked_item_is_counted():
-    adj, ranks = _ranked((0, 35, 25.0), (250, 5, 10.0), (450, 35, 9.0))       # band 3 holds 4 timed verdicts
-    adj["zz"] = {"verdict": "confirmed", "actor": "operator:a",
-                 "keyed_at_utc": (datetime.fromisoformat(T0) + timedelta(seconds=99999)).isoformat()}
+def test_unequal_bands_are_weighted_by_share_and_an_item_lands_in_the_band_it_is_labelled_with():
+    """🔴 Test review: the band an item was COUNTED in (rank·bands//n) and the
+    band it was LABELLED with (b·n//bands) disagreed whenever n % bands != 0.
+    A 23-item queue in two bands: ranks 0–10 (11 of 23) and 11–22 (12 of 23);
+    rank 11 belongs to band 2."""
+    adj, ranks = _ranked((0, 11, 20.0), (11, 12, 10.0), queue_n=23)
+    r = adjudication_throughput(adj, queue_ranks=ranks, rank_bands=2)
+    rw = r["rank_weighted"]
+    assert [(b["rank_from"], b["rank_to"]) for b in rw["bands"]] == [(0, 10), (11, 22)]
+    assert [b["verdicts"] for b in rw["bands"]] == [10, 11]                  # r0 and r11 start sittings: untimed
+    assert rw["status"] == "measured"
+    assert rw["weighted_mean_s"] == pytest.approx((11 * 20.0 + 12 * 10.0) / 23)
+    # the boundary at a divisible queue too: rank 99 in band 1, rank 100 in band 2
+    adj, ranks = _ranked((90, 10, 10.0), (100, 11, 30.0))
+    rw = adjudication_throughput(adj, queue_ranks=ranks)["rank_weighted"]
+    assert rw["bands"][0]["verdicts"] == 9 and rw["bands"][1]["verdicts"] == 10   # r90, r100 start sittings
+    assert rw["bands"][0]["mean_s"] == 10.0 and rw["bands"][1]["mean_s"] == 30.0
+
+
+def test_a_cleared_item_s_seconds_go_to_its_band_numerator_not_its_denominator():
+    """Consistent with the pooled mean (its 2026-10-20 fix): the look cost
+    time, the item produced no verdict. x (rank 7) is cleared at 24 s, so
+    its 24 s are band 1's and r10's interval shrinks to 1 s."""
+    adj, ranks = _systematic()
+    presses = []
+    t = 0.0
+    for k, rank in enumerate(range(0, 500, 5)):
+        if k:
+            t += 25.0 if rank < 100 else 9.0
+        presses.append((t, f"r{rank}", "confirmed", None))
+    presses.append((24.0, "x", None, {"verdict": "confirmed", "verdict_class": None}))
+    ranks["rank_of"]["x"] = 7
+    r = adjudication_throughput(adj, keypress_log=_log(*presses), queue_ranks=ranks)
+    rw = r["rank_weighted"]
+    assert r["n_unresolved"] == 1
+    band1 = rw["bands"][0]
+    assert band1["verdicts"] == 19 and band1["seconds"] == pytest.approx(24.0 + 1.0 + 18 * 25.0)
+    assert band1["mean_s"] == pytest.approx(475.0 / 19)
+    assert rw["weighted_mean_s"] == pytest.approx(0.2 * 475.0 / 19 + 0.8 * 9.0)
+
+
+def test_a_timed_item_not_in_the_queue_is_counted_and_a_re_captured_queue_is_named():
+    adj, ranks = _systematic()
+    t0 = datetime.fromisoformat(T0)
+    adj["old-run-7"] = {"verdict": "confirmed", "actor": "operator:a",
+                        "keyed_at_utc": (t0 + timedelta(seconds=30.0)).isoformat()}   # inside the sitting
     r = adjudication_throughput(adj, queue_ranks=ranks)
     rw = r["rank_weighted"]
+    assert rw["n_unranked"] == 1 and rw["n_ranked"] == 99 and rw["stale_queue"] is False
+    assert "(1 timed items not in the queue, left out)" in format_report(r)
+    # every timed id absent from the queue: the queue was re-captured
+    stale = {"n": 500, "rank_of": {f"q{i}": i for i in range(500)}}
+    r = adjudication_throughput(adj, queue_ranks=stale)
+    assert r["rank_weighted"]["status"] == "not_computable" and r["rank_weighted"]["stale_queue"] is True
+    assert "the queue was re-captured after the timing, so ranks are unknown" in format_report(r)
+
+
+def test_a_thin_band_is_named_and_left_out():
+    adj, ranks = _ranked((0, 35, 25.0), (250, 5, 10.0), (450, 35, 9.0))       # band 3 holds 4 timed verdicts
+    rw = adjudication_throughput(adj, queue_ranks=ranks)["rank_weighted"]
     assert [b["status"] for b in rw["bands"]] == ["measured", "untimed", "thin", "untimed", "measured"]
     assert rw["covered_share"] == pytest.approx(0.4) and rw["weighted_mean_s"] == pytest.approx(17.0)
-    assert rw["n_unranked"] == 0                           # zz ended a dropped interval: untimed, not counted
-    text = format_report(r)
+    text = format_report(adjudication_throughput(adj, queue_ranks=ranks))
     assert "band(s) 2, 3 thin, 4 not held" in text and "ranks 200–299: 10.0 s (4) thin" in text
 
 
-def test_no_queue_file_prints_no_queue_mean_and_too_few_bands_is_not_computable():
+def test_no_queue_file_prints_no_queue_mean_and_too_few_per_band_is_not_computable():
     adj, ranks = _ranked((0, 12, 10.0))
     r = adjudication_throughput(adj)
     assert r["rank_weighted"]["status"] == "not_computable" and r["rank_weighted"]["queue_n"] is None
@@ -1196,15 +1269,24 @@ def test_no_queue_file_prints_no_queue_mean_and_too_few_bands_is_not_computable(
     assert "not computable: no band holds 10 timed verdicts" in format_report(r)
 
 
-def test_bands_follow_the_flag_and_unequal_queue_sizes_split_evenly():
-    adj, ranks = _ranked((0, 12, 20.0), (7, 12, 10.0), queue_n=23)
-    rw = adjudication_throughput(adj, queue_ranks=ranks, rank_bands=2)["rank_weighted"]
-    assert [(b["rank_from"], b["rank_to"]) for b in rw["bands"]] == [(0, 10), (11, 22)]
-    assert sum(b["share"] for b in rw["bands"]) == pytest.approx(1.0)
+def test_queue_ranks_reads_file_order_first_occurrence_and_skips_junk(tmp_path):
+    from tnv.adjudication_throughput import queue_ranks
+
+    site = tmp_path / "s"
+    (site / "review_queue").mkdir(parents=True)
+    q = site / "review_queue" / "queue.json"
+    q.write_text(json.dumps({"items": [{"detection_id": "a"}, 7, {}, {"detection_id": "a"}, {"detection_id": "b"}]}),
+                 encoding="utf-8")
+    assert queue_ranks(site) == {"n": 5, "rank_of": {"a": 0, "b": 4}}
+    q.write_text("{not json", encoding="utf-8")
+    assert queue_ranks(site) is None
+    q.write_text(json.dumps({"items": []}), encoding="utf-8")
+    assert queue_ranks(site) is None
+    assert queue_ranks(tmp_path / "nowhere") is None
 
 
 def test_cli_reads_the_queue_file_for_ranks(tmp_path, capsys):
-    adj, _ = _ranked((0, 12, 25.0), (100, 12, 12.0), (200, 12, 10.0), (300, 12, 9.0), (400, 12, 9.0))
+    adj, _ = _systematic()
     site = _site_with(tmp_path, adj)
     (site / "review_queue" / "queue.json").write_text(json.dumps(
         {"schema_version": 1, "items": [{"detection_id": f"r{i}"} for i in range(500)]}), encoding="utf-8")
@@ -1214,3 +1296,4 @@ def test_cli_reads_the_queue_file_for_ranks(tmp_path, capsys):
     assert cli([str(site), "--json", "--rank-bands", "2"]) == 0
     rw = json.loads(capsys.readouterr().out)["rank_weighted"]
     assert rw["n_bands"] == 2 and rw["status"] == "measured"
+    assert rw["bands"][0]["mean_s"] == pytest.approx((19 * 25.0 + 30 * 9.0) / 49)   # ranks 0–249: file order, not id

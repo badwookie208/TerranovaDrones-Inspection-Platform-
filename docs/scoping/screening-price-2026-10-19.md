@@ -142,9 +142,17 @@ photographed 405 W.
   (`--rank-bands`, default 5 equal rank bands from queue.json's order; Σ band
   share × band mean over bands holding ≥ 10 timed verdicts; MEASURED when
   every band is held, else PARTIAL with the share covered) — the figure to
-  cost a queue from; the pooled mean is the SAMPLE's. Still to do, the owner's step: time ~100 verdicts on 072
-  **spread across the queue by rank** (e.g. ~35 consecutive items at ranks
-  ~0, ~250 and ~450 of sortie 1), not the first 100 — the top of each 072
+  cost a queue from; the pooled mean is the SAMPLE's. ⚠️ Its review
+  (probed): three ~35-item clusters at ranks 0/250/450 fill three of five
+  bands with EQUAL counts, so the "queue-weighted" figure IS the pooled mean
+  and never reads measured, and a cluster at the top of a band reads 12–29 %
+  high where the classify share falls across the band — band weighting
+  cannot fix a cluster's position inside its band. PLAN CHANGED (owner
+  2026-10-21): a SYSTEMATIC sample, every ~5th item (~100 of 500), unbiased
+  within +0.5 % in every probe model; clusters at band centres are the
+  fallback (−1 to −4 %). Still to do, the owner's step: time ~100 verdicts on 072
+  as a SYSTEMATIC sample (every ~5th item of sortie 1 — NOT three clusters,
+  see above), not the first 100 — the top of each 072
   queue is 29–58 % multi-cell confirm-and-classify work and ranks 100–499
   are 2–6 % (measured 2026-10-19 on the three 072 queues; 5/5/2 outage
   items sit in each top 100), and on 087 the top 100 were 100 %

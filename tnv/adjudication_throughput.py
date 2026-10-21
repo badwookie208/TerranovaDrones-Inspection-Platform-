@@ -156,21 +156,30 @@ rank's share of the queue (the top 100 of a 500-item sortie is a fifth of
 the queue and a third of a three-rank sample), so the mean is NOT the
 queue mean until it is re-weighted by rank.
 
-The queue mean (from 2026-10-21) — re-weighted by rank band
------------------------------------------------------------
+The queue mean (from 2026-10-21) — re-weighted by rank band, and the plan
+--------------------------------------------------------------------------
 The pooled mean is the SAMPLE's mean: it weights each rank by the items
-timed there. The owner's 072 plan times ~35 items at each of three ranks,
-so the top band is a third of the sample and a fifth of the queue, and the
-top is where the 29–58 % confirm-and-classify items are — about +16 % on
-the pooled mean in the review's probe. When the site has a queue file the
-report also prints the QUEUE-weighted mean: the queue is split into equal
-rank bands (five by default, ``--rank-bands``), each band's mean is taken
-from the verdicts timed in it, and the bands are weighted by their share of
-the queue. With every band held (10+ timed verdicts) that is the costing
-figure for this queue; with some bands untimed or thin it is printed as
-PARTIAL with the share of the queue it covers, and the pooled mean stays
-labelled the sample's. Ranks come from the queue file's item order; a timed
-item not in the queue (an earlier detect run's id) is counted and left out.
+timed there, and the top of a 072 queue is where the 29–58 % confirm-and-
+classify items are. When the site has a queue file the report also prints
+the QUEUE-weighted mean: the queue split into equal rank bands (five by
+default, ``--rank-bands``), each band's mean from the verdicts timed in it,
+weighted by the band's share of the queue. ⚠️ That corrects the mix BETWEEN
+bands and nothing inside one (measurement review 2026-10-21, probed): a
+plan of three ~35-item clusters at ranks 0 / 250 / 450 fills three of five
+bands with equal counts, so the figure IS the pooled mean and can never read
+measured; and a cluster at the top of a band reads 12–29 % high where the
+classify share falls across the band. So the plan is a SYSTEMATIC sample —
+every ~5th item, ~100 items — which is unbiased to within +0.5 % in every
+probe model and holds every band (owner's choice 2026-10-21); clusters at
+band CENTRES are the fallback (−1 to −4 %). With every band held the figure
+is the costing figure for this queue, with an item-level band on it
+(OPTIMISTIC, like the pooled item band); with some bands untimed or thin it
+is printed PARTIAL as the mean over the bands timed, NOT the queue mean,
+and says when re-weighting changed nothing. The hours-for-this-queue line
+shows the queue-weighted and the sample hours side by side when measured.
+Ranks come from the queue file's item order; a timed item not in the queue
+is counted and left out, and more unranked than ranked means the queue was
+re-captured after the timing.
 
 Who pressed the keys (from 2026-10-20)
 --------------------------------------
@@ -836,64 +845,114 @@ def queue_ranks(site_dir: Path) -> Optional[dict]:
     return {"n": len(items), "rank_of": rank_of}
 
 
-def rank_weighted(items: dict, ranks: Optional[dict], bands: int = DEFAULT_RANK_BANDS) -> dict:
-    """The costing mean re-weighted by the QUEUE's rank mix.
+def rank_weighted(items: dict, ranks: Optional[dict], bands: int = DEFAULT_RANK_BANDS,
+                  *, resamples: int = BOOTSTRAP_RESAMPLES, seed: int = BOOTSTRAP_SEED,
+                  pooled_mean: Optional[float] = None) -> dict:
+    """The costing mean re-weighted by the QUEUE's rank mix — and what that
+    can and cannot correct.
 
-    A rank-spread sample weights each rank by the items timed there: 35
-    items at each of three ranks give the top band a third of the sample
-    when it is a fifth of the queue, and the top of a 072 queue is 29–58 %
-    confirm-and-classify against 2–6 % below — about +16 % on the pooled
-    mean in the review's probe (measurement review of #892). The queue is
-    split into ``bands`` equal rank bands; each band's mean is working
-    seconds ÷ verdict items timed in it; the queue-weighted mean is Σ band
-    share × band mean over the bands that hold at least
-    :data:`MIN_INTERVALS_FOR_RATES` timed verdicts, renormalised to the
-    share those bands cover. ``status`` is ``measured`` when every band is
-    held (the figure is this queue's mean), ``partial`` when some are
-    (printed with the share covered and the bands untimed or thin) and
-    ``not_computable`` when none. Timed items not in the queue (ids from
-    an earlier detect run) are counted as ``n_unranked`` and left out.
+    The pooled mean weights each rank by the items timed there. The queue is
+    split into ``bands`` equal rank bands (boundaries ``b·n//bands``, the
+    same boundaries the rows are labelled with); each band's mean is working
+    seconds ÷ verdict items timed in it — the seconds of an item cleared and
+    never keyed again go to its band's numerator and not its denominator,
+    exactly as in the pooled mean; the queue-weighted mean is Σ band share ×
+    band mean over the bands holding at least :data:`MIN_INTERVALS_FOR_RATES`
+    timed verdicts, renormalised to the share those bands cover.
+
+    ⚠️ What it corrects is the mix BETWEEN bands, nothing inside a band
+    (measurement review 2026-10-21, probed): three clusters of ~35 items at
+    ranks 0 / 250 / 450 fill three of five equal bands with equal counts, so
+    the "queue-weighted" figure IS the pooled mean to the second decimal and
+    can never read ``measured``; and a cluster at the TOP of a band reads
+    12–29 % high where the classify share falls steeply across the first
+    100 ranks, whatever the weighting. The report says both. The plan that
+    makes this figure the queue's is a SYSTEMATIC sample — every ~5th item,
+    ~100 items — unbiased to within +0.5 % in every probe model (owner's
+    choice 2026-10-21); clusters at band centres are the fallback (−1 to
+    −4 %).
+
+    ``status``: ``measured`` when every band is held (the figure is this
+    queue's mean, with a band on it: items resampled WITHIN bands, which
+    treats items as independent and is therefore OPTIMISTIC, as the pooled
+    item band is); ``partial`` when some bands are (the figure is the mean
+    over the bands timed, NOT the queue mean, and the report says whether
+    re-weighting changed anything); ``not_computable`` when none. Timed
+    items not in the queue (ids from an earlier detect run) are counted as
+    ``n_unranked`` and left out; more unranked than ranked means the queue
+    file was re-captured after the timing.
     """
+    import bisect
+    import random
+
     out = {"bands": [], "n_bands": int(bands), "queue_n": None, "weighted_mean_s": None,
            "hours_per_1000_verdicts": None, "covered_share": 0.0, "status": "not_computable",
-           "n_unranked": 0, "n_ranked": 0}
+           "n_unranked": 0, "n_ranked": 0, "same_as_pooled": None,
+           "low": None, "high": None, "level": CI_LEVEL, "stale_queue": False}
     if not ranks or not ranks.get("n") or bands < 1:
         return out
     n = int(ranks["n"])
     rank_of = ranks.get("rank_of") or {}
     out["queue_n"] = n
-    agg = [[0.0, 0] for _ in range(bands)]
+    bounds = [b * n // bands for b in range(bands + 1)]
+    per_band: list[list] = [[] for _ in range(bands)]        # (seconds, is_verdict) per item
     for did, r in items.items():
-        if not r.get("verdict"):
-            continue
         rank = rank_of.get(str(did))
         if rank is None:
-            out["n_unranked"] += 1
+            if r.get("verdict"):
+                out["n_unranked"] += 1
             continue
-        out["n_ranked"] += 1
-        b = min(bands - 1, int(rank) * bands // n)
-        agg[b][0] += r["seconds"]
-        agg[b][1] += 1
-    covered = 0.0
-    weighted = 0.0
+        if r.get("verdict"):
+            out["n_ranked"] += 1
+        b = min(bands - 1, max(0, bisect.bisect_right(bounds, int(rank)) - 1))
+        per_band[b].append((float(r["seconds"]), bool(r.get("verdict"))))
+    out["stale_queue"] = out["n_unranked"] > out["n_ranked"] > 0 or (out["n_unranked"] > 0 and out["n_ranked"] == 0)
+
+    def _weighted(samples: list) -> tuple:
+        covered = 0.0
+        weighted = 0.0
+        for b in range(bands):
+            share = (bounds[b + 1] - bounds[b]) / n
+            seconds = sum(s for s, _ in samples[b])
+            verdicts = sum(1 for _, v in samples[b] if v)
+            if verdicts >= MIN_INTERVALS_FOR_RATES:
+                covered += share
+                weighted += share * (seconds / verdicts)
+        return (weighted / covered if covered > 0 else None), covered
+
     for b in range(bands):
-        lo, hi = b * n // bands, (b + 1) * n // bands
-        share = (hi - lo) / n
-        seconds, verdicts = agg[b]
+        lo, hi = bounds[b], bounds[b + 1]
+        seconds = sum(s for s, _ in per_band[b])
+        verdicts = sum(1 for _, v in per_band[b] if v)
         mean = seconds / verdicts if verdicts else None
         status = ("measured" if verdicts >= MIN_INTERVALS_FOR_RATES
                   else "thin" if verdicts else "untimed")
-        out["bands"].append({"band": b + 1, "rank_from": lo, "rank_to": hi - 1, "share": share,
-                             "verdicts": verdicts, "seconds": seconds, "mean_s": mean,
-                             "status": status})
-        if status == "measured":
-            covered += share
-            weighted += share * mean
-    if covered > 0:
-        out["weighted_mean_s"] = weighted / covered
-        out["hours_per_1000_verdicts"] = out["weighted_mean_s"] * 1000.0 / 3600.0
-        out["covered_share"] = covered
-        out["status"] = "measured" if all(b["status"] == "measured" for b in out["bands"]) else "partial"
+        out["bands"].append({"band": b + 1, "rank_from": lo, "rank_to": hi - 1, "share": (hi - lo) / n,
+                             "verdicts": verdicts, "seconds": seconds, "mean_s": mean, "status": status})
+    mean, covered = _weighted(per_band)
+    if mean is None:
+        return out
+    out["weighted_mean_s"] = mean
+    out["hours_per_1000_verdicts"] = mean * 1000.0 / 3600.0
+    out["covered_share"] = covered
+    out["status"] = "measured" if all(b["status"] == "measured" for b in out["bands"]) else "partial"
+    if pooled_mean:
+        out["same_as_pooled"] = abs(mean - pooled_mean) <= 0.005 * pooled_mean
+    # A band on the weighted figure: items resampled WITHIN each band, the
+    # same re-weighting applied — OPTIMISTIC (items as independent units).
+    rng = random.Random(seed)
+    means: list[float] = []
+    attempts = 0
+    while len(means) < resamples and attempts < 2 * resamples:
+        attempts += 1
+        draw = [rng.choices(pb, k=len(pb)) if pb else [] for pb in per_band]
+        m, _c = _weighted(draw)
+        if m is not None:
+            means.append(m)
+    if len(means) >= MIN_INTERVALS_FOR_RATES:
+        means.sort()
+        alpha = (1.0 - CI_LEVEL) / 2.0
+        out["low"], out["high"] = _percentile(means, alpha), _percentile(means, 1.0 - alpha)
     return out
 
 
@@ -959,7 +1018,7 @@ def adjudication_throughput(
         },
         "rekeys": rekeys(presses, intervals, session_gap_s),
         "ci": ci,
-        "rank_weighted": (rank_weighted(items, queue_ranks, rank_bands)
+        "rank_weighted": (rank_weighted(items, queue_ranks, rank_bands, pooled_mean=head["mean_s_per_verdict"])
                           if head["status"] != "not_measurable" else None),
         "first_timed_utc": presses[0]["ts"].isoformat() if presses else None,
         "last_timed_utc": presses[-1]["ts"].isoformat() if presses else None,
@@ -1088,30 +1147,47 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
                 if ci.get("low") is not None else ""))
     rw = report.get("rank_weighted") or {}
     if rw.get("status") in ("measured", "partial"):
+        same = "" if not rw.get("same_as_pooled") else \
+            " — re-weighting changed NOTHING: the bands timed hold equal counts in equal shares"
+        band = (f"   band {_fmt(rw['low'])} – {_fmt(rw['high'])} s (items within bands; OPTIMISTIC)"
+                if rw.get("low") is not None else "")
         if rw["status"] == "measured":
             tag = "← the costing figure for THIS queue (every band held)"
         else:
             missing = ", ".join(f"{b['band']}" + (" thin" if b["status"] == "thin" else "")
                                 for b in rw["bands"] if b["status"] != "measured")
-            tag = (f"PARTIAL: covers {100.0 * rw['covered_share']:.0f} % of the queue — band(s) {missing}"
-                   " not held; the mean above is the SAMPLE's")
+            tag = (f"PARTIAL: the mean over the bands timed ({100.0 * rw['covered_share']:.0f} % of the queue),"
+                   f" NOT the queue mean — band(s) {missing} not held{same}")
         L.append(f"queue-weighted mean ({rw['n_bands']} rank bands) {_fmt(rw['weighted_mean_s']):>8} s"
-                 f"   hours per 1,000 {_fmt(rw['hours_per_1000_verdicts'], digits=2)}   {tag}")
+                 f"   hours per 1,000 {_fmt(rw['hours_per_1000_verdicts'], digits=2)}{band}   {tag}")
         L.append("  by band: " + " · ".join(
             f"ranks {b['rank_from']}–{b['rank_to']}: "
             + (f"{_fmt(b['mean_s'])} s ({b['verdicts']:,})" if b["mean_s"] is not None else "untimed")
             + (" thin" if b["status"] == "thin" else "")
             for b in rw["bands"])
             + (f"   ({rw['n_unranked']:,} timed items not in the queue, left out)" if rw["n_unranked"] else ""))
+        L.append("  (corrects the mix BETWEEN bands only: a cluster at the top of a band still reads high where the"
+                 " classify share falls across the band; a SYSTEMATIC sample — every ~5th item — is the plan that"
+                 " makes this the queue's figure)")
     elif rw.get("queue_n"):
-        L.append(f"queue-weighted mean ({rw['n_bands']} rank bands)   not computable: no band holds"
-                 f" {MIN_INTERVALS_FOR_RATES} timed verdicts — the mean above is the SAMPLE's, not the queue's")
+        if rw.get("stale_queue"):
+            L.append(f"queue-weighted mean ({rw['n_bands']} rank bands)   not computable: {rw['n_unranked']:,} timed"
+                     f" items are not in the queue file and {rw['n_ranked']:,} are — the queue was re-captured after"
+                     " the timing, so ranks are unknown; the mean above is the SAMPLE's")
+        else:
+            L.append(f"queue-weighted mean ({rw['n_bands']} rank bands)   not computable: no band holds"
+                     f" {MIN_INTERVALS_FOR_RATES} timed verdicts"
+                     + (f" ({rw['n_unranked']:,} timed items not in the queue)" if rw["n_unranked"] else "")
+                     + " — the mean above is the SAMPLE's, not the queue's")
     if queue_size:
-        per = (rw["weighted_mean_s"] if rw.get("status") == "measured" else h["mean_s_per_verdict"])
-        hrs = per * queue_size / 3600.0
-        basis = "queue-weighted" if rw.get("status") == "measured" else "sample"
-        L.append(f"hours for this queue        {_fmt(hrs, digits=1):>8}   ({queue_size:,} items at the {basis} mean;"
-                 " first items and breaks NOT included)")
+        sample_hrs = h["mean_s_per_verdict"] * queue_size / 3600.0
+        if rw.get("status") == "measured":
+            q_hrs = rw["weighted_mean_s"] * queue_size / 3600.0
+            L.append(f"hours for this queue        {_fmt(q_hrs, digits=1):>8}   ({queue_size:,} items at the queue-weighted"
+                     f" mean; {_fmt(sample_hrs, digits=1)} at the sample mean; first items and breaks NOT included)")
+        else:
+            L.append(f"hours for this queue        {_fmt(sample_hrs, digits=1):>8}   ({queue_size:,} items at the SAMPLE"
+                     " mean — not the queue's; first items and breaks NOT included)")
     L.append(f"verdicts per hour (in session) {_fmt(h['verdicts_per_hour']):>5}")
     L.append(f"median seconds (typical item, NOT for costing) {_fmt(h['median_s_per_verdict'])}"
              f"   p75 {_fmt(h['p75_s_per_verdict'])}   p90 {_fmt(h['p90_s_per_verdict'])}")
