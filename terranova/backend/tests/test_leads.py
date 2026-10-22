@@ -289,6 +289,115 @@ async def test_new_lead_emails_notification_when_configured(client, monkeypatch)
     assert "Asset Manager" in sent[0].subject
 
 
+async def test_notification_escapes_every_prospect_typed_field(monkeypatch):
+    """The lead form is public and the notification is HTML in the owner's
+    inbox: markup typed by a prospect must arrive as text, not as markup.
+    Driven on the service function with a bare row, so no field is left to a
+    schema's goodwill."""
+    from app.db.models import Lead
+    from app.services import lead_service as ls
+
+    sent: list = []
+
+    class _Recorder:
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(
+        ls, "get_settings",
+        lambda: SimpleNamespace(lead_notification_email="ops@terranova.test"),
+    )
+    monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
+
+    row = Lead(
+        name='Eve <b onmouseover="x()">Adams</b>',
+        email='eve@example.com"><img src=x onerror=alert(1)>',
+        vertical="solar<script>",
+        capacity_mw=12.5,
+        location="<a href='https://evil.example'>Midland, TX</a>",
+        description="<script>alert('owner inbox')</script> & more",
+        source="pricing_page</li><li>injected",
+    )
+    await ls._notify_new_lead(row)
+
+    assert len(sent) == 1
+    body = sent[0].html_body
+    for raw in ("<script", "<img", "<a href", "<b onmouseover", "</li><li>injected"):
+        assert raw not in body, raw
+    for escaped in ("&lt;script&gt;alert(&#x27;owner inbox&#x27;)&lt;/script&gt; &amp; more",
+                    "&lt;b onmouseover=&quot;x()&quot;&gt;Adams&lt;/b&gt;",
+                    "&lt;a href=&#x27;https://evil.example&#x27;&gt;Midland, TX&lt;/a&gt;",
+                    "&lt;img src=x onerror=alert(1)&gt;",
+                    "Capacity: 12.5 MW"):
+        assert escaped in body, escaped
+    # The markup the TEMPLATE owns is still markup.
+    assert "<h2>New inspection request</h2>" in body and "<ul>" in body
+
+
+async def test_notification_subject_cannot_carry_a_header_break(monkeypatch):
+    """A newline in the name or location would end the Subject header and
+    start one of the prospect's choosing; the subject is one line."""
+    from app.db.models import Lead
+    from app.services import lead_service as ls
+
+    sent: list = []
+
+    class _Recorder:
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(
+        ls, "get_settings",
+        lambda: SimpleNamespace(lead_notification_email="ops@terranova.test"),
+    )
+    monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
+
+    row = Lead(name="Eve\r\nBcc: everyone@example.com", email="eve@example.com",
+               vertical="solar", capacity_mw=None, location="Midland,\rTX",
+               description="hi", source="pricing_page")
+    await ls._notify_new_lead(row)
+
+    subject = sent[0].subject
+    assert "\r" not in subject and "\n" not in subject
+    assert subject == "New inspection request — Eve Bcc: everyone@example.com (Midland, TX)"
+    assert ls._one_line("a\rb\n\nc  \t d") == "a b c d"
+
+
+async def test_the_subject_and_the_plain_text_part_carry_the_characters_not_entities(monkeypatch):
+    """Escaping belongs to the HTML body only. The Subject is a header, not
+    HTML, and the text/plain alternative the mailer derives from the body must
+    read O'Brien & R&D, not O&#x27;Brien &amp; R&amp;D."""
+    from app.db.models import Lead
+    from app.services import lead_service as ls
+    from app.services.mailer import _strip_tags
+
+    sent: list = []
+
+    class _Recorder:
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(
+        ls, "get_settings",
+        lambda: SimpleNamespace(lead_notification_email="ops@terranova.test"),
+    )
+    monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
+
+    row = Lead(name="O'Brien & Co", email="ob@example.com", vertical="solar",
+               capacity_mw=3.0, location="R&D \"campus\"", description="<script>x</script> & done",
+               source="pricing_page")
+    await ls._notify_new_lead(row)
+
+    assert sent[0].subject == "New inspection request — O'Brien & Co (R&D \"campus\")"
+    assert "O&#x27;Brien" not in sent[0].subject
+    text = _strip_tags(sent[0].html_body)
+    assert "O'Brien & Co" in text and 'R&D "campus"' in text
+    # The entity that spells a tag becomes TEXT in the plain part, never markup
+    # the stripper would have removed: the prospect's words are kept, inert.
+    assert "<script>x</script> & done" in text
+    assert "&lt;" not in text and "&amp;" not in text
+
+
 async def test_new_lead_no_email_when_recipient_blank(client, monkeypatch, db):
     """Default (blank recipient) → no mail attempted, submission still succeeds."""
     from app.services import lead_service as ls
