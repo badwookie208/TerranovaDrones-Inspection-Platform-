@@ -673,6 +673,7 @@ def test_every_keypress_is_appended_at_the_key_not_at_save(qtbot, tmp_path, monk
         "schema_version": 1, "keyed_at_utc": _t(6), "detection_id": "d0",
         "verdict": "confirmed", "verdict_class": None, "prior": None,
         "shown_at_utc": _t(0), "on_screen_s": 6.0, "on_item_since_key_s": 6.0,
+        "window_rows_s": {"d0": 6.0},
         "actor": "operator:test@terranova", "site_short_id": "s1",
     }]
     assert panel.save() is not None
@@ -1054,3 +1055,58 @@ def test_the_window_field_survives_a_reload_and_is_not_inherited_by_a_disk_loade
     assert panel.save() is not None
     from tnv.review_queue import load_adjudications
     assert load_adjudications(_site(tmp_path))["d0"]["on_item_since_key_s"] == 6.0
+
+
+# ---------------------------------------------------------------------------
+# window_rows_s: every row's seconds inside the keypress window
+# ---------------------------------------------------------------------------
+
+def test_every_row_s_seconds_in_the_window_are_logged_so_browsing_can_be_told_from_a_later_verdict(
+    qtbot, tmp_path, monkeypatch,
+):
+    """d0 keyed at 6; the operator goes down to d2 at 10, looks 20 s, comes
+    back to d1 at 30 and keys it at 35: the window held d1 for 9 s and d2
+    for 20 s. The self-check needs both to say the 20 s were a look at d2
+    (keyed later) rather than browsing."""
+    _pin_display_clock(monkeypatch, [_t(0), _t(6), _t(10), _t(30), _t(35)])
+    _pin_clock(monkeypatch, [_t(6), _t(35)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")          # d0: window {d0: 6}
+    panel._items_list.setCurrentRow(2)
+    panel._items_list.setCurrentRow(1)
+    panel._record_and_advance("confirmed")          # d1: window {d1: 9, d2: 20}
+    lines = _log_lines(tmp_path)
+    assert lines[0]["window_rows_s"] == {"d0": 6.0}
+    assert lines[1]["window_rows_s"] == {"d1": 9.0, "d2": 20.0}
+    assert lines[1]["on_item_since_key_s"] == 9.0
+
+
+def test_the_digit_after_a_c_logs_the_next_row_s_six_seconds_as_the_next_row_s(qtbot, tmp_path, monkeypatch):
+    from PySide6.QtGui import QShortcut
+
+    def press(key: str) -> None:
+        [s for s in panel.findChildren(QShortcut) if s.key().toString() == key][0].activated.emit()
+
+    _pin_display_clock(monkeypatch, [_t(0), _t(40), _t(46)])
+    _pin_clock(monkeypatch, [_t(40), _t(48)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    press("C")
+    panel._items_list.setCurrentRow(0)
+    press("1")
+    lines = _log_lines(tmp_path)
+    assert lines[0]["window_rows_s"] == {"d0": 40.0}
+    assert lines[1]["window_rows_s"] == {"d1": 6.0, "d0": 2.0}
+
+
+def test_a_row_whose_visit_could_not_be_timed_is_left_out_of_the_window_rows(qtbot, tmp_path, monkeypatch):
+    _pin_display_clock(monkeypatch, [_t(0), _t(5), _t(3)])     # d1 shown at 5, d0 re-shown "at 3": d1's visit untimed
+    _pin_clock(monkeypatch, [_t(5), _t(9)])
+    _pin_actor(monkeypatch)
+    panel = _panel(qtbot, tmp_path)
+    panel._record_and_advance("confirmed")
+    panel._items_list.setCurrentRow(0)
+    panel._apply_verdict("rejected")                # d0 keyed at 9: d0 current 3 → 9 = 6 s; d1's visit None
+    lines = _log_lines(tmp_path)
+    assert lines[1]["window_rows_s"] == {"d0": 6.0}            # d1 absent, never 0

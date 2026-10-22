@@ -91,7 +91,13 @@ unchanged (a call, the as-built in another window) reads as on the row,
 so a high share says the row was current, not that the operator was
 looking. It alters no figure: labour spent browsing is still labour, and
 the mean is labour per verdict either way — but a reader must know when
-half of it had another row current.
+half of it had another row current. From 2026-10-22 each log line also
+carries ``window_rows_s``, every row's seconds in that keypress window, so
+the other-row time is split into a look at a row keyed LATER — labour on a
+verdict that landed in this interval, the next item before Up — versus
+browsing: rows looked at and never keyed, or scrolled past after their
+key. The warning then rests on the browsing share, and a classify-path
+sitting with no browsing is said to be one.
 
 Every keypress (from 2026-10-20): the log, and figures PER ITEM
 ----------------------------------------------------------------
@@ -870,32 +876,76 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
     "browsing" | "not_computable"}``.
     """
     looks: dict = {}
+    rows_of: dict = {}                      # (id, instant) → {row: seconds in that window}
+    keyed_at: dict = {}                     # row → [instants it was keyed at]
     for e in (keypress_log or {}).get("entries") or []:
         ts = _parse_stamp(e.get(KEYED_AT_FIELD))
+        if ts is None:
+            continue
+        did = str(e.get("detection_id"))
+        keyed_at.setdefault(did, []).append(ts)
         v = _valid_seconds(e.get(ON_ITEM_FIELD))
-        if ts is not None and v is not None:
-            looks[(str(e.get("detection_id")), ts.isoformat())] = v
+        if v is not None:
+            looks[(did, ts.isoformat())] = v
+        rows = e.get("window_rows_s")
+        if isinstance(rows, dict):
+            clean = {str(r): _valid_seconds(s) for r, s in rows.items()}
+            rows_of[(did, ts.isoformat())] = {r: s for r, s in clean.items() if s is not None}
     for did, rec in adjudications.items():
         if isinstance(rec, dict):
             ts = _parse_stamp(rec.get(KEYED_AT_FIELD))
+            if ts is None:
+                continue
+            keyed_at.setdefault(str(did), []).append(ts)
             v = _valid_seconds(rec.get(ON_ITEM_FIELD))
-            if ts is not None and v is not None:
+            if v is not None:
                 looks[(str(did), ts.isoformat())] = v          # the record wins
-    pairs = [(looks[(iv["to_id"], iv["to_utc"])], iv["seconds"]) for iv in intervals
+    pairs = [(looks[(iv["to_id"], iv["to_utc"])], iv["seconds"], iv["to_id"], iv["to_utc"]) for iv in intervals
              if iv["seconds"] <= session_gap_s and (iv["to_id"], iv["to_utc"]) in looks
              and (items is None or iv["to_id"] in items)]
-    total = float(sum(s for _, s in pairs))
-    on_item = float(sum(min(v, s) for v, s in pairs))
-    out = {"n": len(pairs), "n_over": sum(1 for v, s in pairs if v > s),
+    total = float(sum(s for _, s, _, _ in pairs))
+    on_item = float(sum(min(v, s) for v, s, _, _ in pairs))
+    out = {"n": len(pairs), "n_over": sum(1 for v, s, _, _ in pairs if v > s),
            "interval_seconds": total, "on_item_seconds": on_item,
            "other_row_seconds": total - on_item, "on_item_share": None,
-           "status": "not_computable"}
+           "status": "not_computable",
+           # the split of the other-row time, from keypresses whose log line
+           # carries every row's seconds in the window (from 2026-10-22)
+           "n_split": 0, "split_interval_seconds": 0.0, "later_keyed_seconds": 0.0,
+           "browsing_seconds": 0.0, "no_row_seconds": 0.0, "unsplit_other_seconds": 0.0,
+           "browsing_share": None, "status_split": None}
+    for v, s, did, utc in pairs:
+        rows = rows_of.get((did, utc))
+        other = s - min(v, s)
+        if rows is None:
+            out["unsplit_other_seconds"] += other
+            continue
+        out["n_split"] += 1
+        out["split_interval_seconds"] += s
+        t_key = datetime.fromisoformat(utc)
+        accounted = 0.0
+        for r, sec in rows.items():
+            if r == did:
+                continue
+            sec = min(sec, max(other - accounted, 0.0))
+            accounted += sec
+            later = any(k > t_key for k in keyed_at.get(r, []))
+            if later:
+                out["later_keyed_seconds"] += sec
+            else:
+                out["browsing_seconds"] += sec
+        out["no_row_seconds"] += max(other - accounted, 0.0)
     if len(pairs) < MIN_INTERVALS_FOR_RATES or total <= 0:
         return out
     share = on_item / total
     out["on_item_share"] = share
     out["status"] = ("on_row" if share >= ON_ITEM_ON_ROW_FROM
                      else "browsing" if share < ON_ITEM_BROWSING_BELOW else "mixed")
+    if out["n_split"] >= MIN_INTERVALS_FOR_RATES and out["split_interval_seconds"] > 0:
+        b = out["browsing_seconds"] / out["split_interval_seconds"]
+        out["browsing_share"] = b
+        out["status_split"] = ("browsing" if b >= 1.0 - ON_ITEM_BROWSING_BELOW
+                               else "verdict_looks" if b < 0.1 else "mixed")
     return out
 
 
@@ -1311,10 +1361,25 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
                  f"   ({100.0 - pct:.0f} % = {_fmt(chk['other_row_seconds'] / 60.0, ' min')} with another row,"
                  f" or none, current: a look at a row keyed later, browsing, scrolling"
                  + (f"; {chk['n_over']:,} over the interval, clipped" if chk["n_over"] else "") + ")")
-        if chk["status"] == "browsing":
+        if chk.get("n_split"):
+            L.append(f"  of which: a look at a row keyed later {_fmt(chk['later_keyed_seconds'] / 60.0, ' min')}"
+                     f" · browsing / scrolling {_fmt(chk['browsing_seconds'] / 60.0, ' min')}"
+                     f" · no row current {_fmt(chk['no_row_seconds'] / 60.0, ' min')}"
+                     f"   (split known for {chk['n_split']:,} of {chk['n']:,} keypresses"
+                     + (f"; {_fmt(chk['unsplit_other_seconds'] / 60.0, ' min')} unsplit" if chk["unsplit_other_seconds"] else "")
+                     + ")")
+        if chk["status"] == "browsing" and chk.get("status_split") == "verdict_looks":
+            L.append("  (most of that other-row time was a look at a row keyed LATER — the next item before Up on the"
+                     " classify path: labour on verdicts, not browsing; the mean above is labour per verdict)")
+        elif chk["status"] == "browsing" and chk.get("status_split") == "browsing":
+            L.append(f"  ⚠️ {100.0 * chk['browsing_share']:.0f} % of the interval time was BROWSING — rows looked"
+                     " at and never keyed, or scrolled past: the mean above is labour per verdict, well above the"
+                     " time on the verdicts themselves")
+        elif chk["status"] == "browsing":
             L.append("  ⚠️ most of the interval time had another row current — the next item before Up on the"
                      " classify path, rows browsed, scrolling: the mean above is labour per verdict, well above"
-                     " the time on the verdict's own row; the field cannot yet say which of the three")
+                     " the time on the verdict's own row"
+                     + ("" if chk.get("n_split") else "; keypresses logged before 2026-10-22 cannot say which"))
         elif chk["status"] == "on_row":
             L.append("  (the keyed row was current for nearly the whole interval — all the check can see: time away"
                      " from the screen with the row unchanged reads as on the row)")

@@ -27,6 +27,8 @@ that fails or never happens does not un-spend the time. Schema 1::
      "rejection_reason": "<reason>",            # only when one was recorded
      "prior": {"verdict", "verdict_class", "rejection_reason"} | null,
      "shown_at_utc": "...", "on_screen_s": 12.3, # only when measured
+     "on_item_since_key_s": 4.0,                # the keyed row's seconds in this window
+     "window_rows_s": {"<id>": 4.0, ...},       # every row's seconds in this window (2026-10-22)
      "actor": "operator:<git user.email or USERNAME>",
      "site_short_id": "..."}
 

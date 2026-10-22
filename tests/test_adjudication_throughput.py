@@ -992,7 +992,7 @@ def test_browsing_is_warned_about_and_alters_no_figure():
     text = format_report(r)
     assert "50 % of their interval time   (50 % = 1.0 min with another row" in text
     assert "⚠️ most of the interval time had another row current" in text
-    assert "not time on the verdict" not in text and "cannot yet say which of the three" in text
+    assert "not time on the verdict" not in text and "cannot say which" in text
     assert "MEAN seconds per verdict        10.0" in text
 
 
@@ -1081,9 +1081,9 @@ def test_too_few_pairs_print_no_share_and_an_untimed_or_dropped_keypress_does_no
     for i in range(1, 8):
         adj[f"d{i}"]["on_item_since_key_s"] = 10.0           # ...but only 7 keypresses carry the field
     r = adjudication_throughput(adj)
-    assert r["status"] == "indicative" and r["on_item_check"] == {
-        "n": 7, "n_over": 0, "interval_seconds": 70.0, "on_item_seconds": 70.0,
-        "other_row_seconds": 0.0, "on_item_share": None, "status": "not_computable"}
+    expected = {"n": 7, "n_over": 0, "interval_seconds": 70.0, "on_item_seconds": 70.0,
+                "other_row_seconds": 0.0, "on_item_share": None, "status": "not_computable"}
+    assert r["status"] == "indicative" and {k: r["on_item_check"][k] for k in expected} == expected
     assert "self-check: keyed row current   n 7 keypresses   (too few to quote; needs 10)" in format_report(r)
     bare = adjudication_throughput(_paired(on_item=None))
     assert bare["on_item_check"]["n"] == 0 and "self-check" not in format_report(bare)
@@ -1412,3 +1412,85 @@ def test_a_clears_only_sitting_is_named_on_the_line():
     assert r["ci_t"]["n_sittings"] == 6 and r["ci_t"]["n_clear_only"] == 1
     assert r["ci"]["n_sittings"] == 5
     assert "t over 6 sittings, 1 of them clears only" in format_report(r)
+
+
+# --------------------------------------------------------------------------- #
+# The split of the other-row time: a look at a row keyed later vs browsing
+# --------------------------------------------------------------------------- #
+
+def _windowed(n: int = 13) -> dict:
+    """n keypresses 10 s apart, each window wholly on its row."""
+    presses = [(i * 10.0, f"d{i}", "confirmed", None) for i in range(n)]
+    log = _log(*presses)
+    for e in log["entries"]:
+        e["on_item_since_key_s"] = 10.0
+        e["window_rows_s"] = {e["detection_id"]: 10.0}
+    return log
+
+
+def test_other_row_time_is_split_into_looks_at_rows_keyed_later_and_browsing():
+    """Three windows with other-row time: d2's window held d3 for 6 s (d3 is
+    keyed next: a look at a row keyed later); d5's held x for 5 s (x is
+    never keyed: browsing); d8's held d1 for 4 s (d1 was keyed BEFORE:
+    scrolled past, browsing). d10's line carries no map: unsplit."""
+    log = _windowed()
+    e = {x["detection_id"]: x for x in log["entries"]}
+    e["d2"]["on_item_since_key_s"] = 4.0;  e["d2"]["window_rows_s"] = {"d2": 4.0, "d3": 6.0}
+    e["d5"]["on_item_since_key_s"] = 5.0;  e["d5"]["window_rows_s"] = {"d5": 5.0, "x": 5.0}
+    e["d8"]["on_item_since_key_s"] = 6.0;  e["d8"]["window_rows_s"] = {"d8": 6.0, "d1": 4.0}
+    e["d10"]["on_item_since_key_s"] = 7.0; del e["d10"]["window_rows_s"]
+    e["d11"]["on_item_since_key_s"] = 8.0; e["d11"]["window_rows_s"] = {"d11": 8.0}        # 2 s with no row
+    chk = adjudication_throughput({}, keypress_log=log)["on_item_check"]
+    assert chk["n"] == 12 and chk["n_split"] == 11
+    assert chk["later_keyed_seconds"] == 6.0 and chk["browsing_seconds"] == 9.0
+    assert chk["no_row_seconds"] == 2.0 and chk["unsplit_other_seconds"] == 3.0
+    assert chk["other_row_seconds"] == pytest.approx(6 + 5 + 4 + 3 + 2)
+    assert chk["split_interval_seconds"] == 110.0 and chk["browsing_share"] == pytest.approx(9.0 / 110.0)
+    assert chk["status_split"] == "verdict_looks" and chk["status"] == "mixed"   # 100 of 120 s on the row
+    text = format_report(adjudication_throughput({}, keypress_log=log))
+    assert "of which: a look at a row keyed later 0.1 min · browsing / scrolling 0.1 min · no row current 0.0 min   (split known for 11 of 12 keypresses; 0.1 min unsplit)" in text
+
+
+def test_a_classify_sitting_with_no_browsing_is_said_to_be_one_and_a_browsing_one_is_warned():
+    presses = [(0.0, "d0", "confirmed", None)]
+    t = 0.0
+    for i in range(1, 13):
+        t += 10.0
+        presses.append((t, f"d{i}", "confirmed", None))                 # C
+        t += 8.0
+        presses.append((t, f"d{i}", "confirmed", {"verdict": "confirmed", "verdict_class": None}))  # digit
+    log = _log(*presses)
+    for k, e in enumerate(log["entries"]):
+        if k == 0:
+            continue
+        if k % 2 == 1:
+            e["on_item_since_key_s"] = 10.0; e["window_rows_s"] = {e["detection_id"]: 10.0}
+        else:
+            nxt = f"d{int(e['detection_id'][1:]) + 1}"
+            e["on_item_since_key_s"] = 2.0; e["window_rows_s"] = {e["detection_id"]: 2.0, nxt: 6.0}
+            e["verdict_class"] = "hotspot"
+    r = adjudication_throughput({}, keypress_log=log)
+    chk = r["on_item_check"]
+    assert chk["status"] == "browsing" and chk["status_split"] == "verdict_looks"
+    assert chk["later_keyed_seconds"] == 11 * 6.0 and chk["browsing_seconds"] == 6.0   # d13 is never keyed
+    text = format_report(r)
+    assert "labour on verdicts, not browsing" in text and "⚠️" not in text.split("self-check")[1].split("Sensitivity")[0]
+    # the same shape, but the 6 s were on rows never keyed: a real warning, with the share
+    for k, e in enumerate(log["entries"]):
+        if k and k % 2 == 0:
+            e["window_rows_s"] = {e["detection_id"]: 2.0, f"never{k}": 6.0}
+    r = adjudication_throughput({}, keypress_log=log)
+    assert r["on_item_check"]["status_split"] == "browsing"
+    assert "% of the interval time was BROWSING" in format_report(r)
+
+
+def test_keypresses_without_the_map_keep_the_old_wording():
+    log = _windowed()
+    for e in log["entries"]:
+        e["on_item_since_key_s"] = 5.0
+        del e["window_rows_s"]
+    r = adjudication_throughput({}, keypress_log=log)
+    chk = r["on_item_check"]
+    assert chk["status"] == "browsing" and chk["n_split"] == 0 and chk["status_split"] is None
+    text = format_report(r)
+    assert "keypresses logged before 2026-10-22 cannot say which" in text and "of which:" not in text
