@@ -407,6 +407,73 @@ def test_a_loaded_item_removed_from_disk_by_another_writer_is_not_resurrected(qt
     assert "mild" not in panel.pending()
 
 
+def test_after_save_a_verdict_found_through_the_module_id_still_shows(qtbot, tmp_path):
+    """A verdict keyed by a PRIOR run's detection id is found on load through
+    the module id. The post-save re-read must find it the same way, or the
+    row flips to unanswered the moment the operator saves anything else
+    (code review 2026-10-22)."""
+    site = _make_site(tmp_path, [{"id": "new", "delta_t_c": 9.0, "module_id": "M"},
+                                 {"id": "other", "delta_t_c": 2.0}])
+    save_adjudications(site, {"old": {"verdict": "confirmed", "verdict_class": "pid",
+                                      "module_id": "M"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["new"]["verdict"] == "confirmed"          # found via module id
+
+    panel.set_verdict("other", "unsure")
+    panel.save()
+
+    assert panel.pending()["new"]["verdict"] == "confirmed"
+    assert _decisions(load_adjudications(site))["old"]["verdict"] == "confirmed"
+
+
+def test_clearing_an_unanswered_row_is_not_a_decision(qtbot, tmp_path):
+    """Backspace on a row that holds nothing (one past the auto-advance)
+    must not make Save delete what another writer put on disk for it."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    save_adjudications(site, {"mild": {"verdict": "confirmed", "verdict_class": "pid"}})
+    panel.set_verdict("mild", None)                                 # nothing to clear
+    panel.set_verdict("hot", "unsure")
+    panel.save()
+
+    assert _decisions(load_adjudications(site))["mild"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert panel.pending()["mild"]["verdict"] == "confirmed"
+
+
+def test_a_clear_the_flush_could_not_write_survives_the_reload(qtbot, tmp_path, monkeypatch):
+    """A set verdict is carried in the pending map; a CLEAR lives only in
+    the touched set. A failed flush followed by a section click used to
+    overlay the disk verdict back and forget the clear."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(site, {"hot": {"verdict": "unsure"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", None)                                  # cleared here
+
+    real = mod.save_adjudications
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(mod, "save_adjudications", _boom)
+    monkeypatch.setattr(mod.QMessageBox, "critical", lambda *a, **k: None)
+    panel.refresh()                                                 # flush fails, reload
+    assert "hot" not in panel.pending()
+    assert panel.has_unsaved_adjudications()
+
+    monkeypatch.setattr(mod, "save_adjudications", real)
+    panel.save()
+    assert "hot" not in load_adjudications(site)
+
+
 def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):
     # A wrong-typed verdict (schema drift / hand edit) must be ignored, not crash
     # the detail combos on load.
