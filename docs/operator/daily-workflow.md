@@ -437,9 +437,10 @@ the costing figure, so never cost from it — and the verdict count per seat.
 A self-check line says what share of the interval time had the keyed
 row current (each key also records that); the rest had another row current
 — and since each key also records every row's seconds in its window, the
-line splits that rest into looks at rows you keyed later (the next item
-before you press Up: labour on verdicts) and browsing or scrolling. Under
-70 % on the keyed row is flagged only when the browsing share earns it.
+line splits that rest into the row you keyed next (the next item before you
+press Up: labour on verdicts), the row you had just keyed, and browsing or
+scrolling. Under 70 % on the keyed row is flagged only when the browsing
+share earns it.
 Time away with the row unchanged reads as on the row, so the line says
 where the row was, not where your eyes were.
 Verdicts

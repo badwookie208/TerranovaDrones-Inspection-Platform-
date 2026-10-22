@@ -1556,7 +1556,8 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                                          _seconds_between(self._since_key_at, keyed))
         # A row with no time in the window is left out (auto-advance leaves the
         # keyed row current for 0 s): absent, never 0.
-        self._last_window_rows_s = {r: round(s, 3) for r, s in rows.items() if s is not None and s > 0}
+        self._last_window_rows_s = {r: round(s, 3) for r, s in rows.items()
+                                    if s is not None and round(s, 3) > 0}   # a 0.2 ms gap rounds to 0: out
         total = rows.get(detection_id, 0.0) if detection_id == current else self._since_key_dwell.get(detection_id, 0.0)
         self._since_key_dwell = {}
         if self._current_shown_at:
