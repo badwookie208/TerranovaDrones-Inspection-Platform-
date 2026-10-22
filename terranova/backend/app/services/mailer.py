@@ -11,6 +11,7 @@ Choose via `make_mailer_from_settings()` — returns LogMailer when
 """
 from __future__ import annotations
 
+import html as html_mod
 import smtplib
 import ssl
 from dataclasses import dataclass
@@ -120,4 +121,8 @@ def _strip_tags(html: str) -> str:
     text = re.sub(r"</p>", "\n\n", text, flags=re.I)
     text = re.sub(r"<[^>]+>", "", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
-    return text.strip()
+    # The HTML body carries its text as entities (`&amp;`, `&#x27;`) wherever
+    # a template escaped a value; a plain-text client must read the
+    # characters, not the entities. Unescape AFTER the tags are gone, so an
+    # entity that spells a tag (`&lt;script&gt;`) becomes text, not markup.
+    return html_mod.unescape(text).strip()

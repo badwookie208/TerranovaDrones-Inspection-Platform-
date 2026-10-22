@@ -353,13 +353,49 @@ async def test_notification_subject_cannot_carry_a_header_break(monkeypatch):
     monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
 
     row = Lead(name="Eve\r\nBcc: everyone@example.com", email="eve@example.com",
-               vertical="solar", capacity_mw=None, location="Midland,\nTX",
+               vertical="solar", capacity_mw=None, location="Midland,\rTX",
                description="hi", source="pricing_page")
     await ls._notify_new_lead(row)
 
     subject = sent[0].subject
     assert "\r" not in subject and "\n" not in subject
     assert subject == "New inspection request — Eve Bcc: everyone@example.com (Midland, TX)"
+    assert ls._one_line("a\rb\n\nc  \t d") == "a b c d"
+
+
+async def test_the_subject_and_the_plain_text_part_carry_the_characters_not_entities(monkeypatch):
+    """Escaping belongs to the HTML body only. The Subject is a header, not
+    HTML, and the text/plain alternative the mailer derives from the body must
+    read O'Brien & R&D, not O&#x27;Brien &amp; R&amp;D."""
+    from app.db.models import Lead
+    from app.services import lead_service as ls
+    from app.services.mailer import _strip_tags
+
+    sent: list = []
+
+    class _Recorder:
+        def send(self, payload):
+            sent.append(payload)
+
+    monkeypatch.setattr(
+        ls, "get_settings",
+        lambda: SimpleNamespace(lead_notification_email="ops@terranova.test"),
+    )
+    monkeypatch.setattr(ls, "make_mailer_from_settings", lambda *a, **k: _Recorder())
+
+    row = Lead(name="O'Brien & Co", email="ob@example.com", vertical="solar",
+               capacity_mw=3.0, location="R&D \"campus\"", description="<script>x</script> & done",
+               source="pricing_page")
+    await ls._notify_new_lead(row)
+
+    assert sent[0].subject == "New inspection request — O'Brien & Co (R&D \"campus\")"
+    assert "O&#x27;Brien" not in sent[0].subject
+    text = _strip_tags(sent[0].html_body)
+    assert "O'Brien & Co" in text and 'R&D "campus"' in text
+    # The entity that spells a tag becomes TEXT in the plain part, never markup
+    # the stripper would have removed: the prospect's words are kept, inert.
+    assert "<script>x</script> & done" in text
+    assert "&lt;" not in text and "&amp;" not in text
 
 
 async def test_new_lead_no_email_when_recipient_blank(client, monkeypatch, db):
