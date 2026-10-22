@@ -17,6 +17,7 @@ from app.api.v1 import (
     leads,
     notifications,
     onboarding,
+    ops,
     organizations,
     pilot_portal,
     pilots,
@@ -48,6 +49,7 @@ api_router.include_router(leads.router)
 api_router.include_router(onboarding.router)
 api_router.include_router(pilots.router)
 api_router.include_router(pilot_portal.router)
+api_router.include_router(ops.router)
 api_router.include_router(quotes.router)
 api_router.include_router(invoices.router)
 api_router.include_router(clerk_webhooks.router)

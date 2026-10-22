@@ -1284,6 +1284,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ops/client-ip": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Client Ip
+         * @description What the rate limiter sees for this request.
+         */
+        get: operations["client_ip_api_v1_ops_client_ip_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/quotes": {
         parameters: {
             query?: never;
@@ -3742,10 +3762,11 @@ export interface components {
          *     `service` selects the tier: ``census`` is the full inspection the price
          *     book was built around (platform fee + two-part per-inspection tariff);
          *     ``screening`` is the human-confirmed findings list that has actually
-         *     shipped — $60/MW per scan on the MW FLOWN, floored at $2,800, no platform
-         *     fee. Defaults to ``census`` so every existing quote, preview and client
-         *     keeps its meaning. For screening, ``mw`` is the capacity actually flown
-         *     and delivered, not site nameplate; the quote should name the blocks.
+         *     shipped — $60 per MWdc per scan on the MWdc FLOWN, floored at $2,800, no
+         *     platform fee. Defaults to ``census`` so every existing quote, preview and
+         *     client keeps its meaning. For screening, ``mw`` is the DC nameplate of the
+         *     blocks actually flown and delivered (modules × module watts), not site
+         *     AC capacity; the quote should name the blocks and the source.
          */
         SolarQuoteInputs: {
             /**
@@ -6710,6 +6731,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    client_ip_api_v1_ops_client_ip_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
