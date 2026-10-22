@@ -800,26 +800,10 @@ IMAGE_SUBDIR = "images"
 
 #: Class ΔT floors, read from the platform's own IEC-derived config so the
 #: report and the classifier cannot drift onto different numbers.
-@functools.lru_cache(maxsize=None)
-def _class_delta_t_floor(class_slug: "str | None") -> "float | None":
-    """The ΔT at which `class_slug` is defined to begin, or None. Cached:
-    the config is static for the life of the process and this is read three
-    times per finding per export."""
-    if not class_slug:
-        return None
-    try:
-        import tomllib
-        from pathlib import Path
-
-        cfg = tomllib.loads(
-            (Path(__file__).resolve().parents[1] / "config"
-             / "iec_thresholds.toml").read_text(encoding="utf-8")
-        )
-        entry = (cfg.get("anomaly_classes") or {}).get(str(class_slug)) or {}
-        floor = entry.get("delta_t_c_min")
-        return float(floor) if floor is not None else None
-    except Exception:  # pragma: no cover - config unreadable
-        return None
+#: The one floor lookup and the one wording rule, shared with `tnv.classify`
+#: and `tnv.verdicts` so the full report, the portal, the CMMS and SaaS
+#: exports and the punch list print what the screening bundle prints.
+from tnv.verify_on_site import VERIFY_ON_SITE, class_delta_t_floor as _class_delta_t_floor, verified_action
 
 
 def delta_t_basis_note(entry) -> "str | None":
@@ -859,9 +843,6 @@ def delta_t_basis_note(entry) -> "str | None":
     )
 
 
-VERIFY_ON_SITE = "Verify on site"
-
-
 def suggested_action(entry) -> str:
     """The action a finding prints — and, on a BELOW-FLOOR finding, the
     verification it needs first.
@@ -886,10 +867,10 @@ def suggested_action(entry) -> str:
     "PID-mitigation device" does not become "pID-…".
     """
     action = str(getattr(entry, "recommended_action", None) or "inspect")
-    if delta_t_basis_note(entry) is None or action.lower().startswith("monitor"):
+    if delta_t_basis_note(entry) is None:
         return action
-    head = action[:1].lower() if action[1:2].islower() else action[:1]
-    return f"{VERIFY_ON_SITE}; if confirmed: {head}{action[1:]}"
+    return verified_action(action, getattr(entry, "verdict_class", None),
+                           getattr(entry, "delta_t_c", None))
 
 
 def plant_address(entry: "ScreeningEntry") -> "Optional[str]":

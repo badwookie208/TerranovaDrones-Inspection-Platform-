@@ -96,22 +96,28 @@ def test_classify_preserves_input_order() -> None:
 
 
 @pytest.mark.parametrize(
-    "hint,expected_slug,sample_delta_t",
+    "hint,expected_slug,sample_delta_t,expected_action",
     [
-        ("string_uniform", "string_outage", -10.0),
-        ("module_uniform", "module_outage", -10.0),
-        ("substring", "bypass_diode", 20.0),
-        ("single_cell", "single_cell_hotspot", 30.0),
-        ("multi_cell", "multi_cell_hotspot", 15.0),
-        ("edge_gradient", "pid", 5.0),
-        ("junction_box", "junction_box", 15.0),
-        ("soiling", "soiling", 10.0),
-        ("shadow_match", "vegetation_shading", 10.0),
-        ("irregular_diffuse", "glass_crack", 6.0),
+        # The two outage rows sit at -10 K, below the 3 K their class is
+        # defined from: the hint assigns the class, and the action is the
+        # verification with the class's own action as the conditional.
+        ("string_uniform", "string_outage", -10.0,
+         "Verify on site; if confirmed: inverter / combiner electrical check; trace open circuit"),
+        ("module_uniform", "module_outage", -10.0,
+         "Verify on site; if confirmed: check MC4 connectors and module junction box"),
+        ("substring", "bypass_diode", 20.0, None),
+        ("single_cell", "single_cell_hotspot", 30.0, None),
+        ("multi_cell", "multi_cell_hotspot", 15.0, None),
+        ("edge_gradient", "pid", 5.0, None),
+        ("junction_box", "junction_box", 15.0, None),
+        ("soiling", "soiling", 10.0, None),
+        ("shadow_match", "vegetation_shading", 10.0, None),
+        ("irregular_diffuse", "glass_crack", 6.0, None),
     ],
 )
 def test_pattern_hint_maps_to_expected_class(
-    thresholds: dict, hint: str, expected_slug: str, sample_delta_t: float
+    thresholds: dict, hint: str, expected_slug: str, sample_delta_t: float,
+    expected_action: "str | None",
 ) -> None:
     raw = _raw(delta_t_c=sample_delta_t, hints=[hint])
     out = _classify_one(raw, thresholds)
@@ -120,7 +126,8 @@ def test_pattern_hint_maps_to_expected_class(
     assert out.class_name == cfg["label"]
     assert out.severity == cfg["severity"]
     assert out.production_derate == cfg["production_derate"]
-    assert out.recommended_action == cfg["default_action"]
+    # None = the class's own action, unchanged (the ΔT clears the floor).
+    assert out.recommended_action == (expected_action or cfg["default_action"])
 
 
 def test_unmapped_hint_falls_through_to_delta_t_path(thresholds: dict) -> None:

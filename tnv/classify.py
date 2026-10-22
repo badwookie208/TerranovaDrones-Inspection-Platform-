@@ -32,6 +32,8 @@ from dataclasses import dataclass, field, asdict
 from pathlib import Path
 from typing import Optional
 
+from tnv.verify_on_site import verified_action
+
 
 # Severity → priority label mapping. Salvaged from HelioSight (May 2026)
 # per the 2026-05-26 salvage decision. The IEC TS 62446-3 severity strings
@@ -495,7 +497,10 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
             severity=cfg["severity"],
             confidence=_confidence_for(raw, slug, in_range, cfg),
             delta_t_in_class_range=in_range,
-            recommended_action=cfg["default_action"],
+            # Below the class floor the action is a verification, not a work
+            # order — the same words the screening bundle prints (#896).
+            recommended_action=verified_action(cfg["default_action"], slug, raw.delta_t_c,
+                                               floor=cfg.get("delta_t_c_min")),
             production_derate=cfg["production_derate"],
             address=_build_address(raw),
             module_id=raw.module_id,
@@ -550,7 +555,8 @@ def _classify_one(raw: RawAnomaly, thresholds: dict) -> ClassifiedAnomaly:
                 # whose range already contains `delta_t_c`.
                 confidence=_confidence_for(raw, slug, True, cfg),
                 delta_t_in_class_range=True,
-                recommended_action=cfg["default_action"],
+                recommended_action=verified_action(cfg["default_action"], slug, raw.delta_t_c,
+                                               floor=cfg.get("delta_t_c_min")),
                 production_derate=cfg["production_derate"],
                 address=_build_address(raw),
             module_id=raw.module_id,
