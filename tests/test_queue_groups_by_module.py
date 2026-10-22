@@ -185,10 +185,24 @@ def test_the_panel_resolves_a_verdict_across_the_other_views():
     confirmed as two different classes."""
     import inspect
 
-    from terranova_operator.screens.pipeline_panels import review_adjudication
+    from terranova_operator.screens.pipeline_panels.review_adjudication import (
+        ReviewAdjudicationPanel,
+    )
 
-    src = inspect.getsource(review_adjudication.ReviewAdjudicationPanel.refresh)
-    assert 'getattr(it, "observations", None)' in src
+    # The lookup is one helper, used by the load AND the post-save re-read
+    # (#903): the behaviour, not the source, is what is pinned. No Qt object
+    # is constructed; the helper is static.
+    item = ReviewItem(detection_id="new-view", module_id="m-new", delta_t_c=9.0,
+                      observations=[{"detection_id": "other-view", "module_id": "m-other"}])
+    saved = {"other-view": {"verdict": "confirmed", "verdict_class": "pid"}}
+    found = ReviewAdjudicationPanel._disk_record_for(item, saved, ReviewAdjudicationPanel._by_module_index(saved))
+    assert found == saved["other-view"]
+    by_mod_only = {"k": {"verdict": "rejected", "module_id": "m-other"}}
+    assert ReviewAdjudicationPanel._disk_record_for(
+        item, by_mod_only, ReviewAdjudicationPanel._by_module_index(by_mod_only)) == by_mod_only["k"]
+    assert ReviewAdjudicationPanel._disk_record_for(item, {}, {}) is None
+    for method in (ReviewAdjudicationPanel.refresh, ReviewAdjudicationPanel.save):
+        assert "_disk_record_for(" in inspect.getsource(method), method.__name__
 
 
 def test_the_row_says_how_many_views_the_decision_covers():
