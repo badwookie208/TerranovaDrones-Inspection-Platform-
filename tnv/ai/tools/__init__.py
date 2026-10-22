@@ -20,7 +20,9 @@ Three initial tools (all small + auditable):
   for the customer slug. Read-only; aggregates anomaly counts +
   recoverable loss across all the customer's sites.
 * :data:`RECATEGORISE_TOOL` — re-classify an anomaly. **Side-
-  effect** — rewrites ``analysis/anomalies.json``. Cloud-egress
+  effect** — records a confirmed verdict in
+  ``review_queue/adjudications.json`` and re-runs the analysis
+  overlay (the edit is the verdict, so it survives re-runs). Cloud-egress
   gate: only available against ``public`` + ``farmer_confidential``.
   Operator-approval required at the panel layer before execution
   (the approval flag flows into the ``ai_assistance.tool_call``
