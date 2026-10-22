@@ -15,12 +15,13 @@ from fastapi import APIRouter, Depends
 from starlette.requests import Request
 
 from app.middleware.auth import CurrentUser, require_staff
-from app.middleware.rate_limit import client_ip_report
+from app.middleware.rate_limit import client_ip_report, limiter
 
 router = APIRouter(prefix="/ops", tags=["ops"])
 
 
 @router.get("/client-ip")
+@limiter.exempt
 async def client_ip(
     request: Request,
     _user: CurrentUser = Depends(require_staff),

@@ -141,14 +141,16 @@ class Settings(BaseSettings):
     # env so the suite doesn't flake on parallel requests. `default` applies
     # to every authenticated v1 route; `upload` overrides for S3-cost
     # endpoints (defect photos, report generation, org logo). Behind Render's
-    # edge the key is the rightmost PUBLIC X-Forwarded-For entry (see
-    # app/middleware/rate_limit.py); `trusted_proxy_hops` drops that many
-    # trailing entries first, for an edge that appends a public hop of its
-    # own. Set it from `GET /api/v1/ops/client-ip`, never from assumption.
+    # edge the key is the rightmost PUBLIC X-Forwarded-For entry that is not
+    # one of `trusted_proxies` (see app/middleware/rate_limit.py): the
+    # edge's own addresses, comma-separated IPs or CIDRs, for an edge that
+    # appends a public hop of its own. Set it from the three-request probe at
+    # `GET /api/v1/ops/client-ip` (bare, spoofed header, duplicated header),
+    # never from assumption, and REDEPLOY: settings are cached per process.
     rate_limit_enabled: bool = True
     rate_limit_default: str = "60/minute"
     rate_limit_upload: str = "5/minute"
-    rate_limit_trusted_proxy_hops: int = 0
+    rate_limit_trusted_proxies: str = ""
     # Stricter than the default — public, no-auth endpoint vulnerable to
     # form-spam. 10/min/IP allows legitimate users (typos, double-clicks)
     # but blocks bot bursts.

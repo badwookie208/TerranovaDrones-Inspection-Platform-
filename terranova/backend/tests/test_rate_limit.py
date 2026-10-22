@@ -29,12 +29,37 @@ def _reset_limiter_storage():
 # ---------------------------------------------------------------------------
 
 
-def _req(headers: dict[str, str], client_host: str = "127.0.0.1"):
+class _Headers(dict):
+    """Starlette-shaped: `get` returns the FIRST copy of a header, `getlist`
+    every copy. Pass a list value to model a header sent more than once."""
+
+    def get(self, name, default=None):
+        for k, v in self.items():
+            if k.lower() == name.lower():
+                return v[0] if isinstance(v, list) else v
+        return default
+
+    def getlist(self, name):
+        for k, v in self.items():
+            if k.lower() == name.lower():
+                return list(v) if isinstance(v, list) else [v]
+        return []
+
+
+def _req(headers: dict, client_host: str = "127.0.0.1"):
     """Synthetic Request stub with just enough surface for get_client_ip."""
     return SimpleNamespace(
-        headers=headers,
+        headers=_Headers(headers),
         client=SimpleNamespace(host=client_host),
     )
+
+
+# Fixture addresses are REAL routable ones (93.184.216.34, 151.101.1.69):
+# `ipaddress` does not call the RFC 5737 documentation ranges (203.0.113/24,
+# 198.51.100/24) global, and that is exactly the rule under test, so a test
+# written with the file's old 203.0.113.x convention would fail for the
+# right reason. CGNAT 100.64/10 is the sentinel that separates `is_global`
+# from `not is_private` on this Python: it is neither.
 
 
 def test_get_client_ip_takes_the_rightmost_public_entry_not_the_caller_s_text():
@@ -65,30 +90,127 @@ def test_get_client_ip_all_private_entries_use_the_rightmost():
     assert get_client_ip(_req({"X-Forwarded-For": "10.1.1.1, 10.0.0.1"})) == "10.0.0.1"
 
 
-def test_get_client_ip_unparsable_entries_are_not_public():
-    assert get_client_ip(_req({"X-Forwarded-For": "93.184.216.34, not-an-ip"})) == "93.184.216.34"
+@pytest.mark.parametrize("not_public", [
+    "10.0.0.1",            # RFC 1918
+    "172.16.4.4",          # RFC 1918
+    "192.168.1.10",        # RFC 1918
+    "100.64.0.9",          # carrier-grade NAT (the is_global / not is_private sentinel)
+    "169.254.10.10",       # link-local
+    "127.0.0.1",           # loopback
+    "240.0.0.1",           # reserved
+    "224.0.0.1",           # multicast (is_global on this Python; excluded explicitly)
+    "203.0.113.5",         # RFC 5737 TEST-NET-3: documentation, never a caller
+    "198.51.100.7",        # RFC 5737 TEST-NET-2
+    "fd00::1",             # IPv6 unique local
+    "fe80::1",             # IPv6 link-local
+    "::1",                 # IPv6 loopback
+])
+def test_each_non_public_class_is_passed_over_for_the_public_entry_to_its_left(not_public):
+    from app.middleware.rate_limit import pick_client_ip
+
+    assert pick_client_ip(f"93.184.216.34, {not_public}", "10.9.9.9") == "93.184.216.34"
+
+
+def test_documentation_range_is_not_a_public_key():
+    """RFC 5737 TEST-NET addresses are not global per `ipaddress`; a header
+    holding only one of them falls through to the rightmost-of-any-kind
+    rule, never to a special case admitting it."""
+    from app.middleware.rate_limit import pick_client_ip
+
+    assert pick_client_ip("203.0.113.5, 10.0.0.1", "127.0.0.1") == "10.0.0.1"
+
+
+def test_get_client_ip_keys_on_an_unparsable_rightmost_entry_not_the_text_to_its_left():
+    """Round 1 skipped an unparsable entry; the security review showed that
+    walks past the edge's own entry into caller-typed text. The entry is
+    now the key itself (one shared, visible bucket) and the public address
+    to its left is never reached."""
+    assert get_client_ip(_req({"X-Forwarded-For": "93.184.216.34, not-an-ip"})) == "not-an-ip"
     assert get_client_ip(_req({"X-Forwarded-For": "unknown"}, client_host="192.168.1.10")) == "unknown"
 
 
-def test_trusted_proxy_hops_drop_trailing_entries_by_count():
+def test_trusted_proxies_are_a_set_of_addresses_not_a_count():
     """An edge that appends a PUBLIC hop after the client can only be told
-    apart by measurement; the knob skips it by count. Never drops the last
-    entry when the header is shorter than the count."""
+    apart by measurement; the measured hop is listed and skipped wherever it
+    sits. A listed hop never drops the client; a wrong list keys everyone
+    to the hop (visible), never to the caller's text."""
     from app.middleware.rate_limit import pick_client_ip
 
-    assert pick_client_ip("93.184.216.34, 151.101.1.69", "10.9.9.9", trusted_proxy_hops=1) == "93.184.216.34"
-    assert pick_client_ip("93.184.216.34", "10.9.9.9", trusted_proxy_hops=1) == "93.184.216.34"
-    assert pick_client_ip("1.2.3.4, 93.184.216.34, 151.101.1.69", "10.9.9.9", trusted_proxy_hops=1) == "93.184.216.34"
-    assert pick_client_ip(None, "10.9.9.9", trusted_proxy_hops=1) == "10.9.9.9"
+    hop = "151.101.1.69"
+    assert pick_client_ip(f"93.184.216.34, {hop}", "10.9.9.9", trusted_proxies=hop) == "93.184.216.34"
+    assert pick_client_ip("93.184.216.34", "10.9.9.9", trusted_proxies=hop) == "93.184.216.34"
+    assert pick_client_ip(f"1.2.3.4, 93.184.216.34, {hop}", "10.9.9.9", trusted_proxies=hop) == "93.184.216.34"
+    assert pick_client_ip(f"93.184.216.34, {hop}, 10.0.0.1", "10.9.9.9", trusted_proxies=hop) == "93.184.216.34"
+    assert pick_client_ip(None, "10.9.9.9", trusted_proxies=hop) == "10.9.9.9"
+    # A CIDR, and a list; an unparsable entry in the setting is ignored.
+    assert pick_client_ip("93.184.216.34, 151.101.7.7", "10.9.9.9", trusted_proxies="151.101.0.0/16") == "93.184.216.34"
+    assert pick_client_ip("93.184.216.34, 151.101.7.7", "10.9.9.9", trusted_proxies="garbage, 151.101.0.0/16") == "93.184.216.34"
+    # The wrong-set failure is a shared bucket on the hop, not caller choice:
+    # under append-only with NO edge hop, a listed address that the caller
+    # happens to send is skipped — and the edge's appended real client is
+    # still rightmost, so the caller still cannot choose.
+    assert pick_client_ip(f"{hop}, 93.184.216.34", "10.9.9.9", trusted_proxies=hop) == "93.184.216.34"
 
 
-def test_get_client_ip_reads_the_hops_knob_from_settings(monkeypatch):
+def test_an_edge_that_writes_ip_port_or_bracketed_v6_still_keys_on_the_client():
+    """Proxies write a client as ip:port, [v6] or [v6]:port. Read as "not an
+    address" these were skipped, and the walk fell through to the caller's
+    own text (review 2026-10-22)."""
+    from app.middleware.rate_limit import pick_client_ip
+
+    assert pick_client_ip("9.9.9.9, 93.184.216.34:443", "p") == "93.184.216.34"
+    assert pick_client_ip("9.9.9.9, [2606:4700::1111]", "p") == "2606:4700::1111"
+    assert pick_client_ip("9.9.9.9, [2606:4700::1111]:443", "p") == "2606:4700::1111"
+    assert pick_client_ip("9.9.9.9, ::ffff:93.184.216.34", "p") == "::ffff:93.184.216.34"
+    assert pick_client_ip("9.9.9.9, 2606:4700::1111", "p") == "2606:4700::1111"
+
+
+def test_an_entry_that_names_no_address_stops_the_walk():
+    """Skipping it would walk into caller-typed text; keying on it gives at
+    worst one shared, visible bucket."""
+    from app.middleware.rate_limit import pick_client_ip
+
+    assert pick_client_ip("9.9.9.9, unknown", "p") == "unknown"
+    assert pick_client_ip("9.9.9.9, [2001:db8::1", "p") == "[2001:db8::1"
+    assert pick_client_ip("93.184.216.34, 10.0.0.1, unknown", "p") == "unknown"
+
+
+def test_a_header_sent_twice_is_read_whole_in_order():
+    """`headers.get` returns only the first copy; a caller sending the header
+    twice would have keyed on its own first copy whatever the edge appended
+    to the last. Every copy is joined with ", ", so the edge's entry stays
+    rightmost."""
+    assert get_client_ip(_req({"X-Forwarded-For": ["9.9.9.9", "8.8.8.8, 93.184.216.34"]})) == "93.184.216.34"
+    assert get_client_ip(_req({"X-Forwarded-For": ["9.9.9.9", ""]})) == "9.9.9.9"
+
+
+def test_get_client_ip_reads_the_trusted_list_from_settings(monkeypatch):
     from types import SimpleNamespace as _NS
 
     from app.middleware import rate_limit as rl
 
-    monkeypatch.setattr(rl, "get_settings", lambda: _NS(rate_limit_trusted_proxy_hops=1))
-    assert get_client_ip(_req({"X-Forwarded-For": "93.184.216.34, 151.101.1.69"})) == "93.184.216.34"
+    monkeypatch.setattr(rl, "get_settings", lambda: _NS(rate_limit_trusted_proxies="151.101.1.69"))
+    # Three entries, so neither LEFTMOST nor an empty list would also satisfy it.
+    assert get_client_ip(_req({"X-Forwarded-For": "1.2.3.4, 93.184.216.34, 151.101.1.69"})) == "93.184.216.34"
+
+
+def test_the_probe_reports_the_key_under_the_same_trusted_list_the_limiter_uses(monkeypatch):
+    """The probe is the operator's only instrument for setting the list; it
+    must not report a key the limiter does not use."""
+    from types import SimpleNamespace as _NS
+
+    from app.middleware import rate_limit as rl
+
+    monkeypatch.setattr(rl, "get_settings", lambda: _NS(rate_limit_trusted_proxies="151.101.1.69"))
+    report = rl.client_ip_report(_req({"X-Forwarded-For": ["1.2.3.4", "93.184.216.34, 151.101.1.69"]},
+                                      client_host="10.9.9.9"))
+    assert report == {
+        "x_forwarded_for_headers": ["1.2.3.4", "93.184.216.34, 151.101.1.69"],
+        "x_forwarded_for": "1.2.3.4, 93.184.216.34, 151.101.1.69",
+        "peer": "10.9.9.9",
+        "trusted_proxies": "151.101.1.69",
+        "rate_limit_key": "93.184.216.34",
+    }
 
 
 def test_get_client_ip_falls_back_to_remote_address_when_no_xff():
@@ -126,9 +248,10 @@ async def test_ops_client_ip_probe_is_staff_only_and_reports_what_the_limiter_se
     assert r.status_code == 200
     body = r.json()
     assert body["x_forwarded_for"] == "1.2.3.4, 93.184.216.34, 10.0.0.1"
+    assert body["x_forwarded_for_headers"] == ["1.2.3.4, 93.184.216.34, 10.0.0.1"]
     assert body["rate_limit_key"] == "93.184.216.34"
-    assert body["trusted_proxy_hops"] == 0
-    assert body["peer"]
+    assert body["trusted_proxies"] == ""
+    assert body["peer"] == "127.0.0.1"                       # httpx's ASGI transport peer
 
 
 @pytest.mark.asyncio
