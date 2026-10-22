@@ -5,6 +5,7 @@ arc (customer-onboarding-2026-07-11.md PR 1).
 """
 from __future__ import annotations
 
+import html
 from datetime import datetime, timezone
 from uuid import UUID
 
@@ -45,6 +46,11 @@ async def create_lead(session: AsyncSession, payload: LeadCreate) -> Lead:
     return row
 
 
+def _one_line(text: str) -> str:
+    """Collapse every run of whitespace, including CR and LF, to one space."""
+    return " ".join(str(text).split())
+
+
 async def _notify_new_lead(row: Lead) -> None:
     """Email the configured recipient about a new lead. No-op when
     LEAD_NOTIFICATION_EMAIL is blank (dev/CI). Never raises."""
@@ -53,20 +59,31 @@ async def _notify_new_lead(row: Lead) -> None:
     if not recipient:
         return
     cap = f"{row.capacity_mw} MW" if row.capacity_mw is not None else "—"
+    # 🔴 Every field below is typed by an ANONYMOUS prospect on the public
+    # lead form and lands, as HTML, in the owner's inbox. Unescaped, a
+    # `<script>` or an `<a href=…>` in the description renders as markup
+    # in any mail client that honours HTML (security review 2026-10-19:
+    # "html.escape the lead-form fields before they enter the notification
+    # e-mail"). Escaped here, at the one place the text becomes HTML, so the
+    # stored lead keeps the prospect's words exactly as typed.
+    e = lambda v: html.escape(str(v if v is not None else ""), quote=True)  # noqa: E731
     html_body = (
         f"<h2>New inspection request</h2>"
-        f"<p><strong>{row.name}</strong> &lt;{row.email}&gt;</p>"
+        f"<p><strong>{e(row.name)}</strong> &lt;{e(row.email)}&gt;</p>"
         f"<ul>"
-        f"<li>Vertical: {row.vertical}</li>"
-        f"<li>Capacity: {cap}</li>"
-        f"<li>Location: {row.location}</li>"
-        f"<li>Source: {row.source}</li>"
+        f"<li>Vertical: {e(row.vertical)}</li>"
+        f"<li>Capacity: {e(cap)}</li>"
+        f"<li>Location: {e(row.location)}</li>"
+        f"<li>Source: {e(row.source)}</li>"
         f"</ul>"
-        f"<p>{row.description}</p>"
+        f"<p>{e(row.description)}</p>"
     )
     payload = EmailPayload(
         to=recipient,
-        subject=f"New inspection request — {row.name} ({row.location})",
+        # A header is one line: a newline typed into the name or location
+        # would otherwise end the Subject and start a header of the
+        # prospect's choosing.
+        subject=_one_line(f"New inspection request — {row.name} ({row.location})"),
         html_body=html_body,
     )
     try:
