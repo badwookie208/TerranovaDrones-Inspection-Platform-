@@ -197,6 +197,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         self._queue_kind: str = "active_learning"
         self._prefix_target = None
         self._pending: dict[str, dict] = {}         # detection_id -> {verdict, verdict_class}
+        #: Loaded ids the operator SET or CLEARED this session. On Save the
+        #: panel is authoritative for these and only these; for every other
+        #: loaded id the file on disk wins, present or absent. Without this
+        #: the panel wrote its load-time snapshot back over anything another
+        #: writer (the assistant's re-class tool, a CLI resolver, the field
+        #: tablet) had put on disk since, and DROPPED a verdict on a loaded
+        #: item it had never had one for (code review 2026-10-22, #902).
+        self._touched: set[str] = set()
+        #: True when the last flush could not write, so `refresh` keeps
+        #: `_touched` (a clear lives nowhere else) beside the carried map.
+        self._flush_failed: bool = False
         # detection_id -> ISO instant the verdict's key was pressed. Kept apart
         # from `_pending` so the decision record stays exactly the human
         # judgement; the stamp joins it (as `keyed_at_utc`) on the way to disk.
@@ -536,6 +547,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         """
         self._flush_unsaved()
         self._pending = {}
+        self._touched = set()
         self._keyed_at = {}
         self._keyed_shown_at = {}
         self._keyed_on_screen_s = {}
@@ -567,11 +579,17 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         nothing to flush is the common case and must not touch the disk at all.
         """
         if not self._dirty:
+            self._flush_failed = False
             return {}
         carried = dict(self._pending)
         if self.save() is None:          # save() has already told the operator
+            # A CLEAR cannot be carried in `_pending` (there is nothing in
+            # it); `_touched` is what carries it, so the reload must keep
+            # the set, not only the map (code review 2026-10-22).
+            self._flush_failed = True
             return carried
         self._dirty = False
+        self._flush_failed = False
         return {}
 
     def refresh(self) -> None:
@@ -612,6 +630,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # Anything the flush could not write stays in the panel and stays dirty,
         # so the reload never becomes the thing that loses it.
         self._pending = dict(carried)
+        # Everything the flush could not write — a set verdict (in `carried`)
+        # or a clear (only in `_touched`) — stays the operator's decision.
+        self._touched = set(self._touched) if self._flush_failed else set()
         # A carried verdict keeps the instant it was decided; everything else
         # reloads from disk, where its stamp (if any) already lives.
         self._keyed_at = {d: t for d, t in self._keyed_at.items() if d in carried}
@@ -623,7 +644,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # the list clear above.
         self._current_shown_at = None
         self._since_key_at = None
-        self._dirty = bool(carried)
+        self._dirty = bool(carried) or bool(self._touched)
         self._current = None
 
         if site_dir is None:
@@ -684,58 +705,86 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # one module cannot be attributed, and choosing one would put a human's
         # judgement on glass they did not look at. Those stay unanswered and
         # visible, which is the honest rendering of a contradiction.
-        _by_mod: dict = {}
-        for _k, _r in saved.items():
-            _m = _r.get("module_id") if isinstance(_r, dict) else None
-            if _m:
-                _by_mod.setdefault(_m, []).append(_r)
-        _by_mod = {_m: _v[0] for _m, _v in _by_mod.items() if len(_v) == 1}
+        _by_mod = self._by_module_index(saved)
 
         self._items = list(queue.items)
         self._total_flagged = queue.total_flagged
         self._queue_kind = getattr(queue, "queue_kind", "active_learning")
         self._prefix_target = getattr(queue, "holdout_prefix_target", None)
         for it in self._items:
-            rec = saved.get(it.detection_id)
-            if rec is None and getattr(it, "module_id", None):
-                rec = _by_mod.get(it.module_id)
-            # 🔴 ...AND ACROSS THE MODULE'S OTHER VIEWS. A queue item is now one
-            # PHYSICAL MODULE carrying every frame that saw it, and a verdict
-            # recorded against any of those views is a verdict on this item.
-            # Without this, grouping would re-create the very defect it exists
-            # to prevent: a module judged through one view would render as
-            # UNANSWERED under another, and the operator would judge it a
-            # second time — which is how block 087 ended up with 11 modules
-            # confirmed as two different classes.
-            if rec is None:
-                for _obs in getattr(it, "observations", None) or []:
-                    rec = saved.get(_obs.get("detection_id"))
-                    if rec is None and _obs.get("module_id"):
-                        rec = _by_mod.get(_obs["module_id"])
-                    if rec is not None:
-                        break
-            verdict = rec.get("verdict") if isinstance(rec, dict) else None
-            verdict_class = rec.get("verdict_class") if isinstance(rec, dict) else None
+            rec = self._disk_record_for(it, saved, _by_mod)
             # Only overlay a VALID verdict — a malformed/wrong-typed one (schema drift
             # or a hand-edited file) is ignored, not allowed to crash the detail combos.
             # A carried verdict is NEWER than the file (the write is what failed),
-            # so disk must not overwrite it.
-            reason = rec.get("rejection_reason") if isinstance(rec, dict) else None
-            if verdict in VERDICTS and it.detection_id not in carried:
-                loaded = {
-                    "verdict": verdict,
-                    "verdict_class": verdict_class if verdict == "confirmed" else None,
-                }
-                # Same discipline as the write: only a KNOWN reason, only on the
-                # verdict it belongs to, and only when there is one.
-                if verdict == "rejected" and reason in REJECTION_REASONS:
-                    loaded["rejection_reason"] = reason
+            # so disk must not overwrite it — and neither must it overwrite a
+            # CLEAR the flush could not write (still in `_touched`).
+            loaded = self._loaded_record(rec)
+            if (loaded is not None and it.detection_id not in carried
+                    and it.detection_id not in self._touched):
                 self._pending[it.detection_id] = loaded
             self._items_list.addItem(QListWidgetItem(self._row_text(it)))
 
         self._stats_label.setText(self._stats_text())
         self._save_btn.setEnabled(True)
         self._items_list.setCurrentRow(0)
+
+    @staticmethod
+    def _by_module_index(saved: dict) -> dict:
+        """Verdicts by ``module_id`` — only modules with exactly ONE record.
+        Two verdicts on one module cannot be attributed, and choosing one
+        would put a human's judgement on glass they did not look at; those
+        stay unanswered and visible, the honest rendering of a contradiction."""
+        by_mod: dict = {}
+        for _k, _r in saved.items():
+            _m = _r.get("module_id") if isinstance(_r, dict) else None
+            if _m:
+                by_mod.setdefault(_m, []).append(_r)
+        return {_m: _v[0] for _m, _v in by_mod.items() if len(_v) == 1}
+
+    @staticmethod
+    def _disk_record_for(it, saved: dict, by_mod: dict):
+        """The verdict on disk for queue item ``it``: under its own
+        detection id, else under its module id, else under any of the
+        module's OTHER VIEWS. A queue item is one PHYSICAL MODULE carrying
+        every frame that saw it, and a verdict recorded against any of those
+        views is a verdict on this item; without the fallbacks a module
+        judged through one view renders as UNANSWERED under another and the
+        operator judges it a second time — how block 087 ended up with 11
+        modules confirmed as two different classes. One lookup for the load
+        AND the post-save re-read: the first cut of the re-read had only the
+        own-id lookup, and a re-keyed verdict flipped to unanswered on Save
+        (code review 2026-10-22)."""
+        rec = saved.get(it.detection_id)
+        if rec is None and getattr(it, "module_id", None):
+            rec = by_mod.get(it.module_id)
+        if rec is None:
+            for _obs in getattr(it, "observations", None) or []:
+                rec = saved.get(_obs.get("detection_id"))
+                if rec is None and _obs.get("module_id"):
+                    rec = by_mod.get(_obs["module_id"])
+                if rec is not None:
+                    break
+        return rec
+
+    @staticmethod
+    def _loaded_record(rec) -> Optional[dict]:
+        """The panel's shape of a verdict read from disk, or ``None`` when
+        the record is absent or malformed (schema drift, a hand edit)."""
+        if not isinstance(rec, dict):
+            return None
+        verdict = rec.get("verdict")
+        if verdict not in VERDICTS:
+            return None
+        loaded = {
+            "verdict": verdict,
+            "verdict_class": rec.get("verdict_class") if verdict == "confirmed" else None,
+        }
+        # Same discipline as the write: only a KNOWN reason, only on the
+        # verdict it belongs to, and only when there is one.
+        reason = rec.get("rejection_reason")
+        if verdict == "rejected" and reason in REJECTION_REASONS:
+            loaded["rejection_reason"] = reason
+        return loaded
 
     # ------------------------------------------------------------------
     # public test affordances
@@ -768,6 +817,12 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         attached to a confirmed defect."""
         prior = self._pending.get(detection_id)
         if not verdict or verdict == _VERDICT_UNSET:
+            # Clearing a row that holds nothing is not a decision: Backspace
+            # on an unanswered item (one past the auto-advance, say) must not
+            # make Save delete what another writer put on disk for it, with
+            # no keypress logged (code review 2026-10-22).
+            if prior is not None:
+                self._touched.add(detection_id)
             self._pending.pop(detection_id, None)
             self._keyed_at.pop(detection_id, None)
             self._keyed_shown_at.pop(detection_id, None)
@@ -790,6 +845,7 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
                 self._log_keypress(detection_id, None, prior, keyed, shown, on_screen, on_item,
                                    self._last_window_rows_s)
         else:
+            self._touched.add(detection_id)
             rec = {
                 "verdict": verdict,
                 "verdict_class": verdict_class if verdict == "confirmed" else None,
@@ -853,14 +909,26 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return None
         # Merge over what's already on disk so verdicts for detections NOT in the
         # currently-loaded queue (orphans — detection_ids churn across pipeline
-        # re-runs) are preserved, not clobbered. For ids that ARE in this queue the
-        # panel is authoritative (so clearing a verdict here correctly removes it).
-        merged = {
-            did: rec
-            for did, rec in load_adjudications(site_dir).items()
-            if did not in self._loaded_ids()
-        }
-        merged.update(self._build_adjudications())
+        # re-runs) are preserved, not clobbered. For a loaded id the operator
+        # SET or CLEARED this session the panel is authoritative (so clearing a
+        # verdict here correctly removes it). For every OTHER loaded id the
+        # file wins, present or absent: the panel only ever held a snapshot of
+        # it taken at load, and another writer may have changed it since —
+        # the assistant's re-class tool writes a verdict on an item this panel
+        # shows as unanswered, and the old rule dropped that verdict on the
+        # next Save (code review 2026-10-22, #902). The record goes back WHOLE,
+        # so an unchanged decision keeps its stamps without relying on the
+        # carry in `stamp_decision_times`.
+        # Every touched id is left out of the disk copy, so a touched id the
+        # operator CLEARED (absent from `_pending`, so never re-added below)
+        # stays cleared by this one line.
+        on_disk = load_adjudications(site_dir)
+        merged = {did: rec for did, rec in on_disk.items() if did not in self._touched}
+        # Only the operator's own decisions are written from the panel; an
+        # untouched entry in `_pending` is the load-time snapshot of a disk
+        # record and must not overwrite what the file holds now.
+        merged.update({did: rec for did, rec in self._build_adjudications().items()
+                       if did in self._touched})
 
         # A failed save must never be silent. Without this the exception escapes
         # the Qt slot: the operator gets no dialog, the status label simply never
@@ -884,6 +952,23 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             return None
 
         self._dirty = False
+        # What the file now holds for the items the operator did not touch is
+        # what the rows must show — a verdict another writer put there is no
+        # longer invisible behind the load-time snapshot.
+        by_mod = self._by_module_index(merged)
+        for it in self._items:
+            did = it.detection_id
+            if did in self._touched:
+                continue
+            loaded = self._loaded_record(self._disk_record_for(it, merged, by_mod))
+            if loaded is None:
+                self._pending.pop(did, None)
+            else:
+                self._pending[did] = loaded
+            self._refresh_row_for(did)
+        if self._current is not None and 0 <= self._current < len(self._items):
+            self._load_detail(self._current)
+        self._refresh_stats()
         n = len(self._pending)
         note = (f" Keypress log: {self._log_failures} line(s) NOT written this sitting."
                 if self._log_failures else "")
@@ -972,9 +1057,6 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             self._status_label.setText(
                 f"keypress log NOT written ({self._log_failures}) — your verdicts are "
                 "unaffected; timing for this sitting is incomplete.")
-
-    def _loaded_ids(self) -> set[str]:
-        return {it.detection_id for it in self._items}
 
     def _row_text(self, item) -> str:
         rec = self._pending.get(item.detection_id)

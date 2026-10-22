@@ -310,6 +310,230 @@ def test_clearing_a_loaded_verdict_removes_it_on_save(qtbot, tmp_path):
     assert _decisions(load_adjudications(site)) == {}
 
 
+def test_a_verdict_another_writer_put_on_a_loaded_unanswered_item_survives_save(qtbot, tmp_path):
+    """The assistant's re-class tool (#902) writes a confirmed verdict on an
+    item this panel shows as unanswered. The old Save was authoritative for
+    every loaded id and dropped it; the panel never had it, so nothing on
+    screen said so, and the next analyze run reverted the class."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert "mild" not in panel.pending()
+
+    # Another writer, after load: a verdict on the item the operator never touched.
+    # `source` is neither a decision field nor a keypress field, so nothing in
+    # `save_adjudications` would carry it onto a decision-only rewrite: it
+    # survives only if the record went back WHOLE.
+    save_adjudications(site, {"mild": {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                                       "actor": "operator:assistant-seat",
+                                       "source": "classify.recategorise"}})
+    assert panel._items_list.item(1).text().startswith("[ ]")       # "mild": unanswered on screen
+    panel.set_verdict("hot", "rejected", rejection_reason="ground")
+    panel.save()
+
+    saved = load_adjudications(site)
+    assert _decisions(saved)["mild"] == {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                                         "source": "classify.recategorise"}
+    assert saved["mild"]["actor"] == "operator:assistant-seat"
+    assert _decisions(saved)["hot"] == {"verdict": "rejected", "verdict_class": None,
+                                        "rejection_reason": "ground"}
+    # ...and the panel now shows it: the ROW is no longer "unanswered".
+    assert panel.pending()["mild"] == {"verdict": "confirmed", "verdict_class": "bypass_diode"}
+    assert not panel._items_list.item(1).text().startswith("[ ]")
+
+
+def test_a_newer_disk_verdict_on_an_untouched_loaded_item_wins_over_the_load_snapshot(qtbot, tmp_path):
+    """Loaded with X on disk, never touched here, changed to Y on disk by
+    another writer: Save must not write the stale X back over Y."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    save_adjudications(site, {"mild": {"verdict": "unsure"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["mild"]["verdict"] == "unsure"           # the snapshot
+
+    save_adjudications(site, {"mild": {"verdict": "confirmed", "verdict_class": "pid"}})
+    panel.set_verdict("hot", "unsure")
+    panel.save()
+
+    assert _decisions(load_adjudications(site))["mild"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert panel.pending()["mild"] == {"verdict": "confirmed", "verdict_class": "pid"}
+
+
+def test_an_item_the_operator_decided_here_wins_over_a_newer_disk_record(qtbot, tmp_path):
+    """The panel is still authoritative for what the operator did in it."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", "rejected", rejection_reason="ground")
+    save_adjudications(site, {"hot": {"verdict": "confirmed", "verdict_class": "pid"}})
+    panel.save()
+
+    assert _decisions(load_adjudications(site))["hot"] == {
+        "verdict": "rejected", "verdict_class": None, "rejection_reason": "ground"}
+
+
+def test_an_item_cleared_here_stays_cleared_even_if_disk_gained_one(qtbot, tmp_path):
+    """Clearing is an operator decision too: it beats a record another
+    writer put on disk after load (the symmetric half of the rule)."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(site, {"hot": {"verdict": "unsure"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    panel.set_verdict("hot", None)                                  # cleared here
+    save_adjudications(site, {"hot": {"verdict": "confirmed", "verdict_class": "pid"}})
+    panel.save()
+
+    assert "hot" not in load_adjudications(site)
+    assert "hot" not in panel.pending()
+
+
+def test_a_loaded_item_removed_from_disk_by_another_writer_is_not_resurrected(qtbot, tmp_path):
+    """Untouched here and gone from disk: the panel's load snapshot must not
+    bring it back, and the row goes back to unanswered."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    save_adjudications(site, {"mild": {"verdict": "unsure"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert "mild" in panel.pending()
+
+    save_adjudications(site, {})                                    # removed on disk
+    panel.set_verdict("hot", "unsure")
+    panel.save()
+
+    assert "mild" not in load_adjudications(site)
+    assert "mild" not in panel.pending()
+
+
+def test_after_save_a_verdict_found_through_the_module_id_still_shows(qtbot, tmp_path):
+    """A verdict keyed by a PRIOR run's detection id is found on load through
+    the module id. The post-save re-read must find it the same way, or the
+    row flips to unanswered the moment the operator saves anything else
+    (code review 2026-10-22)."""
+    site = _make_site(tmp_path, [{"id": "new", "delta_t_c": 9.0, "module_id": "M"},
+                                 {"id": "other", "delta_t_c": 2.0}])
+    save_adjudications(site, {"old": {"verdict": "confirmed", "verdict_class": "pid",
+                                      "module_id": "M"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["new"]["verdict"] == "confirmed"          # found via module id
+
+    panel.set_verdict("other", "unsure")
+    panel.save()
+
+    assert panel.pending()["new"]["verdict"] == "confirmed"
+    assert _decisions(load_adjudications(site))["old"]["verdict"] == "confirmed"
+
+
+def test_clearing_an_unanswered_row_is_not_a_decision(qtbot, tmp_path):
+    """Backspace on a row that holds nothing (one past the auto-advance)
+    must not make Save delete what another writer put on disk for it."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+
+    save_adjudications(site, {"mild": {"verdict": "confirmed", "verdict_class": "pid"}})
+    panel.set_verdict("mild", None)                                 # nothing to clear
+    panel.set_verdict("hot", "unsure")
+    panel.save()
+
+    assert _decisions(load_adjudications(site))["mild"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert panel.pending()["mild"]["verdict"] == "confirmed"
+
+
+def test_a_clear_the_flush_could_not_write_survives_the_reload(qtbot, tmp_path, monkeypatch):
+    """A set verdict is carried in the pending map; a CLEAR lives only in
+    the touched set. A failed flush followed by a section click used to
+    overlay the disk verdict back and forget the clear."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    save_adjudications(site, {"hot": {"verdict": "unsure"}},
+                       updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", None)                                  # cleared here
+
+    real = mod.save_adjudications
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(mod, "save_adjudications", _boom)
+    monkeypatch.setattr(mod.QMessageBox, "critical", lambda *a, **k: None)
+    panel.refresh()                                                 # flush fails, reload
+    assert "hot" not in panel.pending()
+    assert panel.has_unsaved_adjudications()
+
+    monkeypatch.setattr(mod, "save_adjudications", real)
+    panel.save()
+    assert "hot" not in load_adjudications(site)
+
+
+def test_a_rejected_verdict_loads_with_its_reason_and_a_non_confirmed_one_drops_its_class(qtbot, tmp_path):
+    """The load shape, on load and on the post-save re-read: only a KNOWN
+    reason, only on a rejection; a class only on a confirmation."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    save_adjudications(site, {
+        "hot": {"verdict": "rejected", "verdict_class": "pid", "rejection_reason": "ground"},
+        "mild": {"verdict": "unsure", "verdict_class": "pid"}},
+        updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["hot"] == {"verdict": "rejected", "verdict_class": None,
+                                      "rejection_reason": "ground"}
+    assert panel.pending()["mild"] == {"verdict": "unsure", "verdict_class": None}
+
+    # Another writer flips them; the post-save re-read applies the same shape.
+    save_adjudications(site, {
+        "hot": {"verdict": "unsure", "verdict_class": "pid"},
+        "mild": {"verdict": "rejected", "verdict_class": "pid", "rejection_reason": "not-a-reason"}})
+    panel.save()
+    assert panel.pending()["hot"] == {"verdict": "unsure", "verdict_class": None}
+    assert panel.pending()["mild"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_a_set_verdict_the_flush_could_not_write_is_saved_by_the_retry_after_a_reload(qtbot, tmp_path, monkeypatch):
+    """Failed flush → section click (refresh) → Save again: the verdict must
+    reach the file. If the reload forgot that the id was the operator's own
+    decision, the retry would write nothing for it and the post-save re-read
+    would then drop it from the panel too — "Saved 0 adjudications"."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", "confirmed", "pid")
+
+    real = mod.save_adjudications
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(mod, "save_adjudications", _boom)
+    monkeypatch.setattr(mod.QMessageBox, "critical", lambda *a, **k: None)
+    panel.refresh()                                                 # flush fails, reload
+    assert panel.pending()["hot"]["verdict"] == "confirmed" and panel.has_unsaved_adjudications()
+
+    monkeypatch.setattr(mod, "save_adjudications", real)
+    panel.save()
+    assert _decisions(load_adjudications(site))["hot"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert panel.pending()["hot"]["verdict"] == "confirmed"
+    assert panel.has_unsaved_adjudications() is False
+    assert panel.status_text().startswith("Saved 1 adjudication")
+
+
 def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):
     # A wrong-typed verdict (schema drift / hand edit) must be ignored, not crash
     # the detail combos on load.
