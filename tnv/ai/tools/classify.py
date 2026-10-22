@@ -36,7 +36,8 @@ approval traversal. The verdict's ``actor`` is the operator seat the app
 runs from (``operator:<git user.email or USERNAME>``, the same string the
 review panel writes) — a seat, not an attestation — and its ``notes``
 say the assistant proposed it, so the review panel shows where the
-verdict came from.
+verdict came from. It carries NO ``keyed_at_utc``: nobody pressed a key,
+and the throughput measurement reads that field as one.
 
 Cloud-egress gate: only available against ``public`` +
 ``farmer_confidential`` sensitivity classes. Re-categorising a
@@ -47,7 +48,6 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timezone
 from pathlib import Path
 
 from ._types import ToolDef
@@ -79,10 +79,10 @@ def _result(status: str, site_dir: str, anomaly_id: str, new_class_slug: str,
     }
 
 
-def _known_classes() -> set:
+def _class_config() -> dict:
     from tnv.classify import _load_thresholds
 
-    return set((_load_thresholds().get("anomaly_classes") or {}).keys())
+    return dict(_load_thresholds().get("anomaly_classes") or {})
 
 
 def recategorise_tool(
@@ -105,11 +105,26 @@ def recategorise_tool(
 
     * ``"ok"`` — verdict recorded AND the overlay rebuilt the record.
     * ``"verdict_recorded_overlay_failed"`` — the verdict is on disk and
-      will be applied by the next Process run, but ``tnv.analyze`` could
-      not run now (``overlay_error`` says why). Not ``"ok"``: the record
-      the deliverables read is still the old one.
+      will be applied by the next Process run, but ``tnv.analyze`` raised
+      (``overlay_error`` says why). Not ``"ok"``: the analysis outputs may
+      be untouched or PARTIALLY rebuilt (the run writes ``anomalies.json``
+      before the summary and exports); ``overlay_applied`` says whether
+      the record itself now carries the class. Re-run Process.
+    * ``"verdict_recorded_not_applied"`` — the run completed but the
+      verdict joined no record: the anomaly id the tool found in
+      ``anomalies.json`` is not in the current ``raw_anomalies.json``
+      (detect re-ran since; ids are per-run). The verdict is on disk under
+      an id nothing will match; the record is unchanged.
+    * ``"adjudications_unreadable"`` — ``review_queue/adjudications.json``
+      exists but cannot be parsed; nothing written, because writing would
+      REPLACE every prior verdict on the site with this one.
     * ``"unknown_class"`` — *new_class_slug* is not a configured class;
       nothing written.
+    * ``"reject_class_is_not_a_verdict"`` — *new_class_slug* is a
+      configured class of severity ``Reject`` (``reflection_artifact``): a
+      finding that IS a reflection is a rejection, which the overlay refuses
+      to read as a confirmation and withholds instead (``tnv.verdicts``).
+      Nothing written; the operator rejects it in the review panel.
     * ``"not_found"`` / ``"file_missing"`` / ``"read_failed"`` /
       ``"malformed_anomalies_json"`` — the anomaly could not be found in
       ``analysis/anomalies.json``; nothing written.
@@ -121,8 +136,11 @@ def recategorise_tool(
     approval before invoking this tool.
     """
     site = Path(site_dir)
-    if new_class_slug not in _known_classes():
+    classes = _class_config()
+    if new_class_slug not in classes:
         return _result("unknown_class", site_dir, anomaly_id, new_class_slug)
+    if str(classes[new_class_slug].get("severity", "")).lower() == "reject":
+        return _result("reject_class_is_not_a_verdict", site_dir, anomaly_id, new_class_slug)
 
     path = site / "analysis" / "anomalies.json"
     if not path.is_file():
@@ -149,17 +167,48 @@ def recategorise_tool(
     # and `save_adjudications` stamps decision times, module ids and
     # locators itself.
     from tnv.post_commit_hook import _git_actor
-    from tnv.review_queue import (
-        ACTOR_FIELD, KEYED_AT_FIELD, load_adjudications, save_adjudications,
-    )
+    from tnv.review_queue import ACTOR_FIELD, load_adjudications, save_adjudications
 
     merged = dict(load_adjudications(site))
-    verdict = dict(merged.get(anomaly_id) or {})
+    if not merged and not _adjudications_file_readable(site):
+        # `load_adjudications` answers {} for a MISSING file and for a
+        # CORRUPT one alike; through this tool the second would become a
+        # valid one-verdict file, every prior human verdict gone, status ok
+        # (silent-failure review 2026-10-22). Nothing is written.
+        return _result("adjudications_unreadable", site_dir, anomaly_id,
+                       new_class_slug, old_class_slug=old_class_slug)
+    prior = dict(merged.get(anomaly_id) or {})
+    # A verdict already on this item is REPLACED. The record is built
+    # FRESH, as the panel builds its own: a prior record passed back whole
+    # would keep its `decided_at_utc` ("the caller knows better") and date
+    # this decision to the old one, carry keypress facts (when it was
+    # shown, for how long) that describe the OLD decision beside a new
+    # instant (measurement review 2026-10-20), and keep a rejection reason
+    # for a verdict that no longer stands. What it WAS is recorded, not
+    # dropped: `superseded_verdict` / `superseded_verdict_class` (the
+    # review queue's own fields) and the old notes inside the new ones, so
+    # the panel still shows them. Only `module_id`, the join key that
+    # survives a re-detect, is carried.
+    #
+    # ⛔ NO `keyed_at_utc`. Nobody pressed a key: that field is the panel's,
+    # and the sole input to `tnv adjudication-throughput`, which would read
+    # an assistant re-class as a keypress and the time before it as
+    # adjudication labour in the figures the price rests on (code review
+    # 2026-10-22). `actor` without a keypress is kept as sent — "a
+    # command-line writer may name who decided without timing it" — and
+    # `save_adjudications` stamps `decided_at_utc` for the new decision.
+    verdict = {k: prior[k] for k in ("module_id",) if prior.get(k)}
+    notes = f"{ASSISTANT_NOTE_PREFIX}: {note}" if note else ASSISTANT_NOTE_PREFIX
+    if prior.get("notes"):
+        notes = f"{notes} (previously: {prior['notes']})"
+    if prior.get("verdict") and prior.get("verdict") != "confirmed":
+        verdict["superseded_verdict"] = prior["verdict"]
+    if prior.get("verdict_class") and prior.get("verdict_class") != new_class_slug:
+        verdict["superseded_verdict_class"] = prior["verdict_class"]
     verdict.update({
         "verdict": "confirmed",
         "verdict_class": new_class_slug,
-        "notes": f"{ASSISTANT_NOTE_PREFIX}: {note}" if note else ASSISTANT_NOTE_PREFIX,
-        KEYED_AT_FIELD: datetime.now(timezone.utc).isoformat(),
+        "notes": notes,
         ACTOR_FIELD: _git_actor(site),
     })
     merged[anomaly_id] = verdict
@@ -178,23 +227,59 @@ def recategorise_tool(
 
         analyze_run(site)
     except Exception as exc:  # noqa: BLE001 - the verdict is on disk either way
-        logger.warning("recategorise_tool: verdict recorded for %s but the "
-                       "analysis overlay failed: %s", site, exc)
+        logger.exception("recategorise_tool: verdict recorded for %s but the "
+                         "analysis overlay failed", site)
+        # The run writes anomalies.json BEFORE the summary and the exports:
+        # a failure late in it leaves the record rebuilt and the rest stale.
+        # Report what the record actually says, not what the plan was.
+        after = _record_after(path, anomaly_id)
         return _result("verdict_recorded_overlay_failed", site_dir, anomaly_id,
                        new_class_slug, old_class_slug=old_class_slug, wrote_file=True,
-                       overlay_error=f"{type(exc).__name__}: {exc}")
+                       overlay_applied=after.get("class_slug") == new_class_slug,
+                       overlay_error=f"{type(exc).__name__}: {exc}",
+                       recommended_action=after.get("recommended_action"))
 
-    action = None
+    after = _record_after(path, anomaly_id)
+    if after.get("class_slug") != new_class_slug:
+        # The run completed and the verdict joined nothing: the id the tool
+        # found in a stale anomalies.json is not in the current raw
+        # anomalies (ids are per detect run), so the rebuilt file no longer
+        # carries it, or carries it under the model's class. Not ok.
+        return _result("verdict_recorded_not_applied", site_dir, anomaly_id,
+                       new_class_slug, old_class_slug=old_class_slug, wrote_file=True,
+                       overlay_error=("the verdict joined no record of the current "
+                                      "analysis (anomaly id not in raw_anomalies.json)"))
+    return _result("ok", site_dir, anomaly_id, new_class_slug,
+                   old_class_slug=old_class_slug, wrote_file=True,
+                   overlay_applied=True, recommended_action=after.get("recommended_action"))
+
+
+def _record_after(path: Path, anomaly_id: str) -> dict:
+    """The record for ``anomaly_id`` as ``anomalies.json`` now has it, or
+    ``{}`` when the file has no such record or cannot be read."""
     try:
         for record in json.loads(path.read_text(encoding="utf-8")):
             if isinstance(record, dict) and record.get("id") == anomaly_id:
-                action = record.get("recommended_action")
-                break
-    except (OSError, ValueError):  # pragma: no cover - the run just wrote it
-        pass
-    return _result("ok", site_dir, anomaly_id, new_class_slug,
-                   old_class_slug=old_class_slug, wrote_file=True,
-                   overlay_applied=True, recommended_action=action)
+                return record
+    except (OSError, ValueError):
+        logger.warning("recategorise_tool: could not re-read %s after the run",
+                       path, exc_info=True)
+    return {}
+
+
+def _adjudications_file_readable(site: Path) -> bool:
+    """False when the adjudications file EXISTS but is not the JSON object
+    the review queue writes — the one case `load_adjudications`'s {} hides."""
+    from tnv.review_queue import ADJUDICATIONS_FILENAME, REVIEW_QUEUE_DIRNAME
+
+    f = site / REVIEW_QUEUE_DIRNAME / ADJUDICATIONS_FILENAME
+    if not f.is_file():
+        return True
+    try:
+        data = json.loads(f.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    return isinstance(data, dict) and isinstance(data.get("adjudications"), dict)
 
 
 def _summarise_recategorise(outputs: dict) -> dict:
@@ -209,6 +294,7 @@ def _summarise_recategorise(outputs: dict) -> dict:
         "new_class_slug": outputs.get("new_class_slug", ""),
         "wrote_file": outputs.get("wrote_file", False),
         "overlay_applied": outputs.get("overlay_applied", False),
+        "overlay_error": outputs.get("overlay_error"),
         "site_id": outputs.get("site_id", ""),
     }
 

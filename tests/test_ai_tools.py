@@ -383,8 +383,11 @@ def test_recategorise_records_a_verdict_and_the_overlay_rebuilds_the_record(tmp_
     assert v["verdict"] == "confirmed" and v["verdict_class"] == "bypass_diode"
     assert v["notes"].startswith("assistant re-class (classify.recategorise), operator-approved")
     assert v["notes"].endswith(": substring-shaped band")
-    assert v["actor"].startswith("operator:") and v["keyed_at_utc"]
-    assert verdicts["A-002"] == {**verdicts["A-002"], "verdict": "unsure", "notes": "glare?"}
+    assert v["actor"].startswith("operator:")
+    assert v["decided_at_utc"] and "keyed_at_utc" not in v, (
+        "nobody pressed a key: keyed_at_utc is the panel's field and the "
+        "throughput measurement reads every one as a keypress")
+    assert verdicts["A-002"]["verdict"] == "unsure" and verdicts["A-002"]["notes"] == "glare?"
 
     after = _record(site, "A-001")
     assert after["class_slug"] == "bypass_diode"
@@ -402,10 +405,64 @@ def test_recategorise_survives_the_next_process_run(tmp_path):
     an in-place edit was wiped; a verdict is what the run reads."""
     from tnv.analyze import run
 
+    from tnv.ai.tools.classify import ASSISTANT_NOTE_PREFIX
+    from tnv.review_queue import load_adjudications
+
     site = _analysed_site(tmp_path)
     recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
     run(site)
     assert _record(site, "A-001")["class_slug"] == "bypass_diode"
+    # No note given: the marker alone, not "…: None".
+    assert load_adjudications(site)["A-001"]["notes"] == ASSISTANT_NOTE_PREFIX
+
+
+def test_recategorise_over_an_existing_verdict_replaces_its_keypress_and_records_what_it_replaced(tmp_path):
+    """The old keypress facts describe the OLD decision (a stale shown_at
+    beside a fresh keyed_at reads as an hours-long span); the old verdict
+    and its reason are not silently gone."""
+    from tnv.review_queue import load_adjudications, save_adjudications
+
+    site = _analysed_site(tmp_path)
+    save_adjudications(site, {"A-001": {
+        "verdict": "rejected", "rejection_reason": "glare", "notes": "sun on glass",
+        "decided_at_utc": "2026-10-01T10:00:00+00:00",
+        "keyed_at_utc": "2026-10-01T10:00:00+00:00", "shown_at_utc": "2026-10-01T09:59:00+00:00",
+        "on_screen_s": 3.0, "on_item_since_key_s": 2.5, "actor": "operator:x"}})
+
+    result = recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode",
+                               note="substring band")
+    assert result["status"] == "ok"
+    v = load_adjudications(site)["A-001"]
+    assert v["verdict"] == "confirmed" and v["verdict_class"] == "bypass_diode"
+    assert v["actor"].startswith("operator:")
+    assert v["decided_at_utc"] > "2026-10-02", "a prior decided_at passed back would date this decision to the old one"
+    for stale in ("keyed_at_utc", "shown_at_utc", "on_screen_s", "on_item_since_key_s", "rejection_reason"):
+        assert stale not in v, stale
+    assert v["superseded_verdict"] == "rejected"
+    assert v["notes"].endswith(": substring band (previously: sun on glass)")
+    assert _record(site, "A-001")["class_slug"] == "bypass_diode"
+
+
+def test_recategorise_when_the_verdict_cannot_be_written_changes_nothing(tmp_path, monkeypatch):
+    import tnv.analyze
+    import tnv.review_queue
+
+    site = _analysed_site(tmp_path)
+    before = (site / "analysis" / "anomalies.json").read_bytes()
+
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(tnv.review_queue, "save_adjudications", _boom)
+    ran = []
+    monkeypatch.setattr(tnv.analyze, "run", lambda s: ran.append(s))
+
+    result = recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
+    assert result["status"] == "verdict_write_failed"
+    assert result["wrote_file"] is False and result["overlay_applied"] is False
+    assert result["old_class_slug"] == "warm_cell_monitor"
+    assert ran == [], "the overlay must not run on a verdict that was not saved"
+    assert (site / "analysis" / "anomalies.json").read_bytes() == before
+    assert not (site / "review_queue" / "adjudications.json").exists()
 
 
 def test_recategorise_above_the_floor_carries_the_plain_work_order(tmp_path):
@@ -442,10 +499,91 @@ def test_recategorise_audit_summary_carries_the_overlay_outcome():
     s = _summarise_recategorise({"status": "verdict_recorded_overlay_failed", "anomaly_id": "A-1",
                                  "old_class_slug": "pid", "new_class_slug": "bypass_diode",
                                  "wrote_file": True, "overlay_applied": False, "site_id": "x",
+                                 "overlay_error": "PreflightGateError: blocked",
                                  "recommended_action": "not in the summary"})
     assert s == {"status": "verdict_recorded_overlay_failed", "anomaly_id": "A-1",
                  "old_class_slug": "pid", "new_class_slug": "bypass_diode",
-                 "wrote_file": True, "overlay_applied": False, "site_id": "x"}
+                 "wrote_file": True, "overlay_applied": False, "site_id": "x",
+                 "overlay_error": "PreflightGateError: blocked"}
+
+
+def test_recategorise_refuses_to_replace_an_unreadable_adjudications_file(tmp_path):
+    """load_adjudications answers {} for a corrupt file as for a missing one;
+    writing would atomically REPLACE every prior verdict with this one."""
+    site = _analysed_site(tmp_path)
+    f = site / "review_queue" / "adjudications.json"
+    f.parent.mkdir(exist_ok=True)
+    corrupt = b"\xef\xbb\xbf" + json.dumps({"schema_version": 1, "adjudications": {
+        "A-002": {"verdict": "confirmed", "verdict_class": "single_cell_hotspot"}}}).encode()
+    f.write_bytes(corrupt)                                     # a BOM: a PowerShell round-trip
+    result = recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
+    assert result["status"] == "adjudications_unreadable"
+    assert result["wrote_file"] is False and result["overlay_applied"] is False
+    assert f.read_bytes() == corrupt, "the operator's file is left for hand recovery"
+    assert _record(site, "A-001")["class_slug"] == "warm_cell_monitor"
+
+
+def test_recategorise_on_a_stale_anomalies_json_says_the_verdict_joined_nothing(tmp_path):
+    """Detect re-ran (ids are per run) but analyze did not: the id the tool
+    finds in anomalies.json is in no current raw anomaly. The run completes,
+    the verdict matches nothing, and ok would be a lie."""
+    from tnv.review_queue import load_adjudications
+
+    site = _analysed_site(tmp_path)
+    raw_path = site / "analysis" / "raw_anomalies.json"
+    raws = json.loads(raw_path.read_text(encoding="utf-8"))
+    raws[0]["id"] = "A-001-NEW"
+    raw_path.write_text(json.dumps(raws), encoding="utf-8")
+
+    result = recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
+    assert result["status"] == "verdict_recorded_not_applied"
+    assert result["wrote_file"] is True and result["overlay_applied"] is False
+    assert result["recommended_action"] is None and "joined no record" in result["overlay_error"]
+    assert load_adjudications(site)["A-001"]["verdict_class"] == "bypass_diode"
+    assert _record(site, "A-001-NEW")["class_slug"] == "warm_cell_monitor"
+
+
+def test_recategorise_reports_a_half_rebuilt_analysis_honestly(tmp_path, monkeypatch):
+    """analyze writes anomalies.json before the summary and exports; a
+    failure after that leaves the record re-classed and the rest stale.
+    overlay_applied says what the record now says; the status is not ok."""
+    import tnv.analyze
+
+    site = _analysed_site(tmp_path)
+
+    def _late_failure(*a, **k):
+        raise RuntimeError("exports: disk full")
+    monkeypatch.setattr(tnv.analyze, "export_all", _late_failure)
+
+    result = recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
+    assert result["status"] == "verdict_recorded_overlay_failed"
+    assert result["overlay_error"].startswith("RuntimeError: exports")
+    assert result["overlay_applied"] is True, "the record WAS rebuilt before the failure"
+    assert result["recommended_action"].startswith("Verify on site")
+    assert _record(site, "A-001")["class_slug"] == "bypass_diode"
+
+
+def test_recategorise_refuses_a_reject_severity_class(tmp_path):
+    """reflection_artifact is configured (severity Reject) but a confirm
+    naming it is one the overlay refuses and WITHHOLDS the finding on;
+    reported ok, the model would quote the old action for a finding that
+    just left the deliverable. Nothing is written."""
+    site = _analysed_site(tmp_path)
+    result = recategorise_tool(str(site), anomaly_id="A-002", new_class_slug="reflection_artifact")
+    assert result["status"] == "reject_class_is_not_a_verdict"
+    assert result["wrote_file"] is False
+    assert not (site / "review_queue" / "adjudications.json").exists()
+    assert _record(site, "A-002")["withheld_from_deliverable"] is False
+
+
+def test_recategorise_is_not_a_keypress_to_the_throughput_measurement(tmp_path):
+    """An assistant re-class must not become adjudication labour."""
+    from tnv.adjudication_throughput import timed_keypresses
+    from tnv.review_queue import load_adjudications
+
+    site = _analysed_site(tmp_path)
+    recategorise_tool(str(site), anomaly_id="A-001", new_class_slug="bypass_diode")
+    assert timed_keypresses(load_adjudications(site))["keypresses"] == []
 
 
 def test_recategorise_malformed_anomalies_json(tmp_path):
