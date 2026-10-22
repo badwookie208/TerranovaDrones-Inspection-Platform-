@@ -74,12 +74,10 @@ each keypress, ``on_item_since_key_s``: the seconds the keyed item was the
 current row INSIDE that keypress's own interval (since the previous key).
 The report pairs it with the interval per KEYPRESS and prints, time
 weighted, the share of the paired interval time that had the keyed row
-current; the rest had another row, or none, current — a look at the next
-row before Up on the classify path, rows browsed and never keyed,
-scrolling past keyed rows. It WARNS below 70 %, naming all three: the
-field cannot yet tell a look at a row keyed later (labour that landed in
-the wrong item's interval) from browsing, and on the classify path alone
-a slow Up moves the share (second review pass). It is paired
+current; the rest had another row, or none, current — the row keyed
+next (the next item before Up on the classify path), the row just keyed,
+rows browsed and never keyed, scrolling past keyed rows. It WARNS below
+70 % on the keyed row when the browsing share earns it. It is paired
 per keypress and not per item, and it does not use ``on_screen_s``: that
 is a per-ITEM total over every visit, including visits inside other
 items' intervals, so a per-item ratio shifts time between items and reads
@@ -91,7 +89,23 @@ unchanged (a call, the as-built in another window) reads as on the row,
 so a high share says the row was current, not that the operator was
 looking. It alters no figure: labour spent browsing is still labour, and
 the mean is labour per verdict either way — but a reader must know when
-half of it had another row current.
+half of it had another row current. From 2026-10-22 each log line also
+carries ``window_rows_s``, every row's seconds in that keypress window, so
+the other-row time is split into the row keyed NEXT (a look at a verdict
+that landed in this interval — the next item before Up), the row JUST keyed
+(a digit does not advance), browsing or scrolling (any other row), and no
+row current. "Next keypress", not "any later one": worked in order every
+row ahead is keyed eventually, and the review's probe watched 780 s of
+browsing become "verdict looks" once a later sitting reached those rows.
+The warning then rests on the browsing share; a classify-path sitting with
+no browsing is said to be one; keypresses without the map, or whose map
+outruns the interval, are counted unsplit and the split stays silent when
+they hold more of the other-row time than the split ones. Two known
+limits of "the row just keyed": a scroll back starts on it, so a scroll's
+first step lands there (a few seconds per scroll, flattering the verdict
+side), and it is unbounded — a long pause on the classed row after its
+digit counts as labour on that verdict at any length, the same blind spot
+as time away with the row unchanged.
 
 Every keypress (from 2026-10-20): the log, and figures PER ITEM
 ----------------------------------------------------------------
@@ -813,6 +827,13 @@ ON_ITEM_BROWSING_BELOW = 0.7
 #: At or above this share the keyed row was current for nearly the whole
 #: interval — which is all the check can see.
 ON_ITEM_ON_ROW_FROM = 0.9
+#: The split (from 2026-10-22): at or above this share of the split interval
+#: time spent on rows browsed — not keyed at the next keypress, and not the
+#: row just keyed — the sitting BROWSED; below the lower one the other-row
+#: time was looks at the row keyed next or the row just keyed. Uncalibrated
+#: against a real log (none carries the map yet); they control wording only.
+BROWSING_SHARE_WARN = 0.3
+BROWSING_SHARE_NIL = 0.1
 
 
 def _valid_seconds(value: object) -> Optional[float]:
@@ -832,13 +853,20 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
     previous keypress — so for each within-gap interval whose keypress
     carries one, the interval minus it is time with ANOTHER row, or none,
     current — a look at the next row before Up on the classify path, a
-    row browsed and never keyed, scrolling past keyed rows. ⚠️ The field
-    cannot tell those apart yet (that needs the window's per-row seconds
-    in the log): time on a row keyed LATER is labour on a verdict that
-    landed in the wrong item's interval, not browsing, and on the
-    classify path alone a 6 s look at the next row before Up reads as
-    38 % "another row" (second review pass, probed) — so the wording
-    names all three and the warning never says "not on the verdict".
+    row browsed and never keyed, scrolling past keyed rows. From
+    2026-10-22 the log line's ``window_rows_s`` (every row's seconds in
+    the window) tells those apart: the row keyed at the NEXT keypress on
+    this actor's timeline (within the gap) was a look at a verdict that
+    landed in this interval; the row JUST keyed at the key that opened the
+    window (a digit does not advance) was time after its own key; any
+    other row was browsing or scrolling. "Next keypress" and not "any
+    later keypress": worked in order, every row ahead is keyed eventually,
+    and the review's probe watched 780 s of browsing turn into "verdict
+    looks" once a later sitting reached those rows. The warning rests on
+    the browsing share (:data:`BROWSING_SHARE_WARN`); keypresses logged
+    without the map, or whose map outruns the interval, are counted
+    unsplit, and the split stays silent when the unsplit keypresses hold
+    more of the other-row time than the split ones.
     Paired per KEYPRESS, never per item: a per-item on-screen total covers every
     visit, including visits inside other items' intervals, so a per-item
     ratio shifts time between items and reads both above and below 1 for
@@ -870,32 +898,107 @@ def on_item_check(intervals: list[dict], adjudications: dict[str, dict],
     "browsing" | "not_computable"}``.
     """
     looks: dict = {}
+    rows_of: dict = {}                      # (id, instant) → {row: seconds in that window}
     for e in (keypress_log or {}).get("entries") or []:
         ts = _parse_stamp(e.get(KEYED_AT_FIELD))
+        if ts is None:
+            continue
+        did = str(e.get("detection_id"))
         v = _valid_seconds(e.get(ON_ITEM_FIELD))
-        if ts is not None and v is not None:
-            looks[(str(e.get("detection_id")), ts.isoformat())] = v
+        if v is not None:
+            looks[(did, ts.isoformat())] = v
+        rows = e.get("window_rows_s")
+        if isinstance(rows, dict):
+            clean = {str(r): _valid_seconds(s) for r, s in rows.items()}
+            clean = {r: s for r, s in clean.items() if s is not None}
+            if clean:                                 # an empty or all-invalid map is no map
+                rows_of[(did, ts.isoformat())] = clean
     for did, rec in adjudications.items():
         if isinstance(rec, dict):
             ts = _parse_stamp(rec.get(KEYED_AT_FIELD))
+            if ts is None:
+                continue
             v = _valid_seconds(rec.get(ON_ITEM_FIELD))
-            if ts is not None and v is not None:
+            if v is not None:
                 looks[(str(did), ts.isoformat())] = v          # the record wins
-    pairs = [(looks[(iv["to_id"], iv["to_utc"])], iv["seconds"]) for iv in intervals
+    # The keypress that FOLLOWS each keypress on its actor's timeline, and
+    # the one that preceded it: a row is a verdict look only when it is
+    # keyed at the very next keypress within the gap (K = 1; review probe:
+    # any-later-keypress turned 780 s of browsing into "verdict looks" once
+    # the queue was worked in order), or when it is the row just keyed at
+    # the key that opened this window (the digit path: a digit does not
+    # advance, so the classed row stays current into the next window).
+    next_of: dict = {}
+    prev_of: dict = {}
+    for iv in intervals:
+        key = (iv["from_id"], iv["from_utc"], iv.get("actor"))
+        next_of[key] = (iv["to_id"], iv["seconds"])
+        prev_of[(iv["to_id"], iv["to_utc"], iv.get("actor"))] = iv["from_id"]
+    pairs = [(looks[(iv["to_id"], iv["to_utc"])], iv["seconds"], iv["to_id"], iv["to_utc"], iv.get("actor"))
+             for iv in intervals
              if iv["seconds"] <= session_gap_s and (iv["to_id"], iv["to_utc"]) in looks
              and (items is None or iv["to_id"] in items)]
-    total = float(sum(s for _, s in pairs))
-    on_item = float(sum(min(v, s) for v, s in pairs))
-    out = {"n": len(pairs), "n_over": sum(1 for v, s in pairs if v > s),
+    total = float(sum(s for _, s, _, _, _ in pairs))
+    on_item = float(sum(min(v, s) for v, s, _, _, _ in pairs))
+    out = {"n": len(pairs), "n_over": sum(1 for v, s, _, _, _ in pairs if v > s),
            "interval_seconds": total, "on_item_seconds": on_item,
            "other_row_seconds": total - on_item, "on_item_share": None,
-           "status": "not_computable"}
+           "status": "not_computable",
+           # the split of the other-row time, from keypresses whose log line
+           # carries every row's seconds in the window (from 2026-10-22):
+           # the row keyed NEXT, the row JUST keyed, rows browsed, no row
+           "n_split": 0, "split_interval_seconds": 0.0, "split_other_seconds": 0.0,
+           "next_keyed_seconds": 0.0, "just_keyed_seconds": 0.0,
+           "browsing_seconds": 0.0, "no_row_seconds": 0.0,
+           "n_unsplit": 0, "unsplit_other_seconds": 0.0, "n_oversum": 0,
+           "browsing_share": None, "status_split": None}
+    for v, s, did, utc, actor in pairs:
+        rows = rows_of.get((did, utc))
+        other = s - min(v, s)
+        others = {r: sec for r, sec in (rows or {}).items() if r != did}
+        if rows is None or sum(others.values()) > other + 1.0:
+            # no map, or a map whose rows outrun the interval (two clocks, a
+            # foreign writer): which rows were inside the interval cannot
+            # be known, so the keypress is counted unsplit, not clipped
+            if rows is not None:
+                out["n_oversum"] += 1
+            out["n_unsplit"] += 1
+            out["unsplit_other_seconds"] += other
+            continue
+        out["n_split"] += 1
+        out["split_interval_seconds"] += s
+        out["split_other_seconds"] += other
+        nxt = next_of.get((did, utc, actor))
+        next_row = nxt[0] if nxt and nxt[1] <= session_gap_s else None
+        just_keyed = prev_of.get((did, utc, actor))
+        accounted = 0.0
+        for r, sec in others.items():
+            accounted += sec
+            if r == next_row:
+                out["next_keyed_seconds"] += sec
+            elif r == just_keyed:
+                out["just_keyed_seconds"] += sec
+            else:
+                out["browsing_seconds"] += sec
+        out["no_row_seconds"] += max(other - accounted, 0.0)
     if len(pairs) < MIN_INTERVALS_FOR_RATES or total <= 0:
         return out
     share = on_item / total
     out["on_item_share"] = share
     out["status"] = ("on_row" if share >= ON_ITEM_ON_ROW_FROM
                      else "browsing" if share < ON_ITEM_BROWSING_BELOW else "mixed")
+    # The split speaks only when it covers the other-row time: enough
+    # keypresses carry the map, the split keypresses HAD other-row time,
+    # and the unsplit ones do not hold more of it than the split ones
+    # (a log mixing old and new lines: review probe printed "verdict
+    # looks" over 15 split pairs beside 13 min of unsplit browsing).
+    if (out["n_split"] >= MIN_INTERVALS_FOR_RATES and out["split_interval_seconds"] > 0
+            and out["split_other_seconds"] > 0
+            and out["unsplit_other_seconds"] <= out["split_other_seconds"]):
+        b = out["browsing_seconds"] / out["split_interval_seconds"]
+        out["browsing_share"] = b
+        out["status_split"] = ("browsing" if b >= BROWSING_SHARE_WARN - 1e-9
+                               else "verdict_looks" if b < BROWSING_SHARE_NIL - 1e-9 else "mixed")
     return out
 
 
@@ -1309,17 +1412,34 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         pct = 100.0 * chk["on_item_share"]
         L.append(f"self-check: keyed row current   n {chk['n']:,} keypresses   {pct:.0f} % of their interval time"
                  f"   ({100.0 - pct:.0f} % = {_fmt(chk['other_row_seconds'] / 60.0, ' min')} with another row,"
-                 f" or none, current: a look at a row keyed later, browsing, scrolling"
+                 f" or none, current: the row keyed next, the row just keyed, browsing, scrolling"
                  + (f"; {chk['n_over']:,} over the interval, clipped" if chk["n_over"] else "") + ")")
-        if chk["status"] == "browsing":
-            L.append("  ⚠️ most of the interval time had another row current — the next item before Up on the"
-                     " classify path, rows browsed, scrolling: the mean above is labour per verdict, well above"
-                     " the time on the verdict's own row; the field cannot yet say which of the three")
+        if chk.get("n_split"):
+            L.append(f"  of which: the row keyed next {_fmt(chk['next_keyed_seconds'] / 60.0, ' min')}"
+                     f" · the row just keyed {_fmt(chk['just_keyed_seconds'] / 60.0, ' min')}"
+                     f" · browsing / scrolling {_fmt(chk['browsing_seconds'] / 60.0, ' min')}"
+                     f" · no row current {_fmt(chk['no_row_seconds'] / 60.0, ' min')}"
+                     f"   (split known for {chk['n_split']:,} of {chk['n']:,} keypresses"
+                     + (f"; {chk['n_unsplit']:,} unsplit holding {_fmt(chk['unsplit_other_seconds'] / 60.0, ' min')}"
+                        if chk["n_unsplit"] else "")
+                     + (f", {chk['n_oversum']:,} with a map outrunning the interval" if chk["n_oversum"] else "")
+                     + ")")
+        if chk["status"] == "browsing" and chk.get("status_split") == "verdict_looks":
+            L.append("  (that other-row time was the row keyed next or the row just keyed — labour on verdicts,"
+                     " not browsing; the mean above is labour per verdict)")
+        elif chk["status"] == "browsing" and chk.get("status_split") == "browsing":
+            L.append(f"  ⚠️ {100.0 * chk['browsing_share']:.0f} % of the interval time was BROWSING — rows not"
+                     " keyed next and not just keyed: the mean above is labour per verdict, well above the time"
+                     " on the verdicts themselves")
+        elif chk["status"] == "browsing":
+            L.append("  ⚠️ most of the interval time had another row current — the row keyed next, rows browsed,"
+                     " scrolling: the mean above is labour per verdict, well above the time on the verdict's own row"
+                     + ("" if chk.get("n_split") else "; keypresses logged before 2026-10-22 cannot say which"))
         elif chk["status"] == "on_row":
             L.append("  (the keyed row was current for nearly the whole interval — all the check can see: time away"
                      " from the screen with the row unchanged reads as on the row)")
         else:
-            L.append("  (some of the interval time had another row current — the next item before Up, browsing,"
+            L.append("  (some of the interval time had another row current — the row keyed next, the row just keyed, browsing,"
                      " scrolling: the mean is labour per verdict and a little more than time on the row)")
     os_ = report.get("on_screen") or {}
     if os_.get("n") or os_.get("n_over_gap") or os_.get("n_excluded"):
