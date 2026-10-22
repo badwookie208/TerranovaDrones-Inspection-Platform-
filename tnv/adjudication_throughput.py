@@ -74,12 +74,10 @@ each keypress, ``on_item_since_key_s``: the seconds the keyed item was the
 current row INSIDE that keypress's own interval (since the previous key).
 The report pairs it with the interval per KEYPRESS and prints, time
 weighted, the share of the paired interval time that had the keyed row
-current; the rest had another row, or none, current — a look at the next
-row before Up on the classify path, rows browsed and never keyed,
-scrolling past keyed rows. It WARNS below 70 %, naming all three: the
-field cannot yet tell a look at a row keyed later (labour that landed in
-the wrong item's interval) from browsing, and on the classify path alone
-a slow Up moves the share (second review pass). It is paired
+current; the rest had another row, or none, current — the row keyed
+next (the next item before Up on the classify path), the row just keyed,
+rows browsed and never keyed, scrolling past keyed rows. It WARNS below
+70 % on the keyed row when the browsing share earns it. It is paired
 per keypress and not per item, and it does not use ``on_screen_s``: that
 is a per-ITEM total over every visit, including visits inside other
 items' intervals, so a per-item ratio shifts time between items and reads
@@ -102,7 +100,12 @@ browsing become "verdict looks" once a later sitting reached those rows.
 The warning then rests on the browsing share; a classify-path sitting with
 no browsing is said to be one; keypresses without the map, or whose map
 outruns the interval, are counted unsplit and the split stays silent when
-they hold more of the other-row time than the split ones.
+they hold more of the other-row time than the split ones. Two known
+limits of "the row just keyed": a scroll back starts on it, so a scroll's
+first step lands there (a few seconds per scroll, flattering the verdict
+side), and it is unbounded — a long pause on the classed row after its
+digit counts as labour on that verdict at any length, the same blind spot
+as time away with the row unchanged.
 
 Every keypress (from 2026-10-20): the log, and figures PER ITEM
 ----------------------------------------------------------------
@@ -1409,7 +1412,7 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
         pct = 100.0 * chk["on_item_share"]
         L.append(f"self-check: keyed row current   n {chk['n']:,} keypresses   {pct:.0f} % of their interval time"
                  f"   ({100.0 - pct:.0f} % = {_fmt(chk['other_row_seconds'] / 60.0, ' min')} with another row,"
-                 f" or none, current: a look at a row keyed later, browsing, scrolling"
+                 f" or none, current: the row keyed next, the row just keyed, browsing, scrolling"
                  + (f"; {chk['n_over']:,} over the interval, clipped" if chk["n_over"] else "") + ")")
         if chk.get("n_split"):
             L.append(f"  of which: the row keyed next {_fmt(chk['next_keyed_seconds'] / 60.0, ' min')}"
@@ -1436,7 +1439,7 @@ def format_report(report: dict, site_label: str = "", queue_size: Optional[int] 
             L.append("  (the keyed row was current for nearly the whole interval — all the check can see: time away"
                      " from the screen with the row unchanged reads as on the row)")
         else:
-            L.append("  (some of the interval time had another row current — the next item before Up, browsing,"
+            L.append("  (some of the interval time had another row current — the row keyed next, the row just keyed, browsing,"
                      " scrolling: the mean is labour per verdict and a little more than time on the row)")
     os_ = report.get("on_screen") or {}
     if os_.get("n") or os_.get("n_over_gap") or os_.get("n_excluded"):

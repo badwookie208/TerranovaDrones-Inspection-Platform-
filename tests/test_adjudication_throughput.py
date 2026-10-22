@@ -976,7 +976,7 @@ def test_consecutive_auto_advanced_keypresses_have_the_row_current_for_the_whole
     assert chk["n"] == 12 and chk["on_item_share"] == 1.0 and chk["status"] == "on_row"
     assert chk["other_row_seconds"] == 0.0 and chk["n_over"] == 0
     text = format_report(r)
-    assert "self-check: keyed row current   n 12 keypresses   100 % of their interval time   (0 % = 0.0 min with another row, or none, current: a look at a row keyed later, browsing, scrolling)" in text
+    assert "self-check: keyed row current   n 12 keypresses   100 % of their interval time   (0 % = 0.0 min with another row, or none, current: the row keyed next, the row just keyed, browsing, scrolling)" in text
     assert "all the check can see" in text and "⚠️ most of the interval time" not in text
 
 
