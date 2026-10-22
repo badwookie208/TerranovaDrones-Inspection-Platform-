@@ -322,18 +322,25 @@ def test_a_verdict_another_writer_put_on_a_loaded_unanswered_item_survives_save(
     assert "mild" not in panel.pending()
 
     # Another writer, after load: a verdict on the item the operator never touched.
+    # `source` is neither a decision field nor a keypress field, so nothing in
+    # `save_adjudications` would carry it onto a decision-only rewrite: it
+    # survives only if the record went back WHOLE.
     save_adjudications(site, {"mild": {"verdict": "confirmed", "verdict_class": "bypass_diode",
-                                       "actor": "operator:assistant-seat"}})
+                                       "actor": "operator:assistant-seat",
+                                       "source": "classify.recategorise"}})
+    assert panel._items_list.item(1).text().startswith("[ ]")       # "mild": unanswered on screen
     panel.set_verdict("hot", "rejected", rejection_reason="ground")
     panel.save()
 
     saved = load_adjudications(site)
-    assert _decisions(saved)["mild"] == {"verdict": "confirmed", "verdict_class": "bypass_diode"}
-    assert saved["mild"]["actor"] == "operator:assistant-seat", "the record went back whole"
+    assert _decisions(saved)["mild"] == {"verdict": "confirmed", "verdict_class": "bypass_diode",
+                                         "source": "classify.recategorise"}
+    assert saved["mild"]["actor"] == "operator:assistant-seat"
     assert _decisions(saved)["hot"] == {"verdict": "rejected", "verdict_class": None,
                                         "rejection_reason": "ground"}
-    # ...and the panel now shows it: the row is no longer "unanswered".
+    # ...and the panel now shows it: the ROW is no longer "unanswered".
     assert panel.pending()["mild"] == {"verdict": "confirmed", "verdict_class": "bypass_diode"}
+    assert not panel._items_list.item(1).text().startswith("[ ]")
 
 
 def test_a_newer_disk_verdict_on_an_untouched_loaded_item_wins_over_the_load_snapshot(qtbot, tmp_path):
@@ -472,6 +479,59 @@ def test_a_clear_the_flush_could_not_write_survives_the_reload(qtbot, tmp_path, 
     monkeypatch.setattr(mod, "save_adjudications", real)
     panel.save()
     assert "hot" not in load_adjudications(site)
+
+
+def test_a_rejected_verdict_loads_with_its_reason_and_a_non_confirmed_one_drops_its_class(qtbot, tmp_path):
+    """The load shape, on load and on the post-save re-read: only a KNOWN
+    reason, only on a rejection; a class only on a confirmation."""
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}, {"id": "mild", "delta_t_c": 2.0}])
+    save_adjudications(site, {
+        "hot": {"verdict": "rejected", "verdict_class": "pid", "rejection_reason": "ground"},
+        "mild": {"verdict": "unsure", "verdict_class": "pid"}},
+        updated_at_utc="2026-07-21T00:00:00+00:00")
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    assert panel.pending()["hot"] == {"verdict": "rejected", "verdict_class": None,
+                                      "rejection_reason": "ground"}
+    assert panel.pending()["mild"] == {"verdict": "unsure", "verdict_class": None}
+
+    # Another writer flips them; the post-save re-read applies the same shape.
+    save_adjudications(site, {
+        "hot": {"verdict": "unsure", "verdict_class": "pid"},
+        "mild": {"verdict": "rejected", "verdict_class": "pid", "rejection_reason": "not-a-reason"}})
+    panel.save()
+    assert panel.pending()["hot"] == {"verdict": "unsure", "verdict_class": None}
+    assert panel.pending()["mild"] == {"verdict": "rejected", "verdict_class": None}
+
+
+def test_a_set_verdict_the_flush_could_not_write_is_saved_by_the_retry_after_a_reload(qtbot, tmp_path, monkeypatch):
+    """Failed flush → section click (refresh) → Save again: the verdict must
+    reach the file. If the reload forgot that the id was the operator's own
+    decision, the retry would write nothing for it and the post-save re-read
+    would then drop it from the panel too — "Saved 0 adjudications"."""
+    import terranova_operator.screens.pipeline_panels.review_adjudication as mod
+
+    site = _make_site(tmp_path, [{"id": "hot", "delta_t_c": 9.0}])
+    panel = ReviewAdjudicationPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    panel.set_verdict("hot", "confirmed", "pid")
+
+    real = mod.save_adjudications
+    def _boom(*a, **k):
+        raise OSError("disk full")
+    monkeypatch.setattr(mod, "save_adjudications", _boom)
+    monkeypatch.setattr(mod.QMessageBox, "critical", lambda *a, **k: None)
+    panel.refresh()                                                 # flush fails, reload
+    assert panel.pending()["hot"]["verdict"] == "confirmed" and panel.has_unsaved_adjudications()
+
+    monkeypatch.setattr(mod, "save_adjudications", real)
+    panel.save()
+    assert _decisions(load_adjudications(site))["hot"] == {"verdict": "confirmed", "verdict_class": "pid"}
+    assert panel.pending()["hot"]["verdict"] == "confirmed"
+    assert panel.has_unsaved_adjudications() is False
+    assert panel.status_text().startswith("Saved 1 adjudication")
 
 
 def test_malformed_saved_verdict_does_not_crash(qtbot, tmp_path):

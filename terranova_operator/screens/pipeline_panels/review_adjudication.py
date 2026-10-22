@@ -919,6 +919,9 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # next Save (code review 2026-10-22, #902). The record goes back WHOLE,
         # so an unchanged decision keeps its stamps without relying on the
         # carry in `stamp_decision_times`.
+        # Every touched id is left out of the disk copy, so a touched id the
+        # operator CLEARED (absent from `_pending`, so never re-added below)
+        # stays cleared by this one line.
         on_disk = load_adjudications(site_dir)
         merged = {did: rec for did, rec in on_disk.items() if did not in self._touched}
         # Only the operator's own decisions are written from the panel; an
@@ -926,9 +929,6 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
         # record and must not overwrite what the file holds now.
         merged.update({did: rec for did, rec in self._build_adjudications().items()
                        if did in self._touched})
-        for did in self._touched:
-            if did not in self._pending:
-                merged.pop(did, None)               # cleared here: stays cleared
 
         # A failed save must never be silent. Without this the exception escapes
         # the Qt slot: the operator gets no dialog, the status label simply never
@@ -1057,9 +1057,6 @@ class ReviewAdjudicationPanel(PipelinePanelBase):
             self._status_label.setText(
                 f"keypress log NOT written ({self._log_failures}) — your verdicts are "
                 "unaffected; timing for this sitting is incomplete.")
-
-    def _loaded_ids(self) -> set[str]:
-        return {it.detection_id for it in self._items}
 
     def _row_text(self, item) -> str:
         rec = self._pending.get(item.detection_id)
