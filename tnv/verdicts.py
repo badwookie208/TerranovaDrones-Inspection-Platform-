@@ -638,7 +638,8 @@ def apply_verdicts(
             # floor: "Verify on site; if confirmed: …"), the words #896 put
             # on the screening bundle; the report, the portal, the CMMS and
             # SaaS exports and the punch list read this field.
-            anom.recommended_action = verified_action(cfg["default_action"], vclass, anom.delta_t_c)
+            anom.recommended_action = verified_action(
+                cfg["default_action"], vclass, anom.delta_t_c, floor=cfg.get("delta_t_c_min"))
             anom.class_source = "inspector"
             # 🔴 The model's confidence does NOT transfer. 0.95 was
             # `_confidence_for`'s answer about the class the MODEL chose; beside

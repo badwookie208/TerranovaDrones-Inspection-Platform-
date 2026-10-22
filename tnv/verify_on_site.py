@@ -44,11 +44,18 @@ def class_delta_t_floor(class_slug: Optional[str]) -> Optional[float]:
         return None
 
 
-def below_floor(class_slug: Optional[str], delta_t_c: Optional[float]) -> bool:
+def below_floor(class_slug: Optional[str], delta_t_c: Optional[float], *,
+                floor: Optional[float] = None) -> bool:
     """True when the ΔT is recorded, the class has a floor, and the ΔT sits
     below it. An unrecorded ΔT or an unknown class is NOT below the floor:
-    nothing is known, so nothing is claimed."""
-    floor = class_delta_t_floor(class_slug)
+    nothing is known, so nothing is claimed.
+
+    ``floor`` is the class's ``delta_t_c_min`` from the thresholds dict the
+    caller already holds; given, the file is not consulted, so a classifier
+    or verdict overlay handed one set of thresholds cannot judge the range
+    by that set and the wording by another (code review 2026-10-22)."""
+    if floor is None:
+        floor = class_delta_t_floor(class_slug)
     if delta_t_c is None or floor is None:
         return False
     try:
@@ -58,12 +65,18 @@ def below_floor(class_slug: Optional[str], delta_t_c: Optional[float]) -> bool:
 
 
 def verified_action(action: Optional[str], class_slug: Optional[str],
-                    delta_t_c: Optional[float]) -> str:
+                    delta_t_c: Optional[float], *,
+                    floor: Optional[float] = None) -> str:
     """The action to print: the class's own at or above its floor, or
     ``Verify on site; if confirmed: <the class's action>`` below it; a
-    monitor action is returned unchanged; no action at all is ``inspect``."""
+    monitor action is returned unchanged; no action at all is ``inspect``.
+    An action already carrying the wording is returned as it is, so a
+    record's action fed back through the rule is not wrapped twice."""
     action = str(action or "inspect")
-    if not below_floor(class_slug, delta_t_c) or action.lower().startswith("monitor"):
+    if action.startswith(VERIFY_ON_SITE):
+        return action
+    if (not below_floor(class_slug, delta_t_c, floor=floor)
+            or action.lower().startswith("monitor")):
         return action
     head = action[:1].lower() if action[1:2].islower() else action[:1]
     return f"{VERIFY_ON_SITE}; if confirmed: {head}{action[1:]}"

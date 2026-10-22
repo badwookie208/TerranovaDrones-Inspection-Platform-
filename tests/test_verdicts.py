@@ -140,6 +140,9 @@ def test_an_IN_BAND_reclassification_is_not_counted_as_out_of_band():
 
     assert ov.reclassified == 1
     assert ov.reclassified_out_of_band == 0
+    # 12 K clears the 10 K multi-cell floor: the inspector's class carries its
+    # plain work order, not the verification wording.
+    assert a.recommended_action == "Replace module within next O&M window"
 
 
 def test_the_MODEL_S_answer_is_preserved_not_overwritten():
