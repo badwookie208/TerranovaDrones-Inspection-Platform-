@@ -120,7 +120,8 @@ def test_pattern_hint_maps_to_expected_class(
     assert out.class_name == cfg["label"]
     assert out.severity == cfg["severity"]
     assert out.production_derate == cfg["production_derate"]
-    assert out.recommended_action == cfg["default_action"]
+    from tnv.verify_on_site import verified_action
+    assert out.recommended_action == verified_action(cfg["default_action"], expected_slug, sample_delta_t)
 
 
 def test_unmapped_hint_falls_through_to_delta_t_path(thresholds: dict) -> None:

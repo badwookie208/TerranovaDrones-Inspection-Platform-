@@ -61,8 +61,13 @@ def test_a_verdict_sets_the_WORK_ORDER():
 
     assert a.class_slug == "bypass_diode"
     assert a.class_name == THRESHOLDS["anomaly_classes"]["bypass_diode"]["label"]
+    # the work order — and, since this finding's ΔT sits below the 15 K the
+    # diode class begins at, printed as a verification first (#896's words,
+    # now on the record every deliverable reads)
+    diode = THRESHOLDS["anomaly_classes"]["bypass_diode"]
+    assert a.delta_t_c < diode["delta_t_c_min"]
     assert a.recommended_action == (
-        THRESHOLDS["anomaly_classes"]["bypass_diode"]["default_action"])
+        "Verify on site; if confirmed: " + diode["default_action"][:1].lower() + diode["default_action"][1:])
     assert "Monitor" not in a.recommended_action
     assert a.class_source == "inspector"
     assert ov.reclassified == 1

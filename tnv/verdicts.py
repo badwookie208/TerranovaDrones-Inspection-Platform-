@@ -76,6 +76,8 @@ import logging
 from dataclasses import dataclass, field
 from typing import Any, Optional, Sequence
 
+from tnv.verify_on_site import verified_action
+
 logger = logging.getLogger(__name__)
 
 #: Classes the operator's picker offers that have no `[anomaly_classes]` entry,
@@ -631,7 +633,12 @@ def apply_verdicts(
             anom.model_class_slug = anom.class_slug
             anom.class_slug = vclass
             anom.class_name = cfg["label"]
-            anom.recommended_action = cfg["default_action"]
+            # The inspector's class, its action — as a verification when the
+            # ΔT sits below that class's floor (7.8 K against a 15 K diode
+            # floor: "Verify on site; if confirmed: …"), the words #896 put
+            # on the screening bundle; the report, the portal, the CMMS and
+            # SaaS exports and the punch list read this field.
+            anom.recommended_action = verified_action(cfg["default_action"], vclass, anom.delta_t_c)
             anom.class_source = "inspector"
             # 🔴 The model's confidence does NOT transfer. 0.95 was
             # `_confidence_for`'s answer about the class the MODEL chose; beside
