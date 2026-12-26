@@ -33,7 +33,11 @@ terranova-weekly-digest = "app.scripts.weekly_digest:main"
 
 [project.optional-dependencies]
 dev = [
-    "pytest>=8.0.0",
+    # pytest 9.2.0 removed FixtureManager._arg2fixturedefs, which pytest-asyncio
+    # 0.21 reads at collection time; every backend test then errors before it
+    # runs (CI 2026-12-26; 9.1.1 + 0.21.2 was green on 2026-10-22). Lift both
+    # bounds together, never one.
+    "pytest>=8.0.0,<9.2",
     "pytest-asyncio>=0.21,<0.22",
     "pytest-cov>=5.0.0",
     "ruff>=0.5.0",
