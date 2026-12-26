@@ -140,13 +140,17 @@ class Settings(BaseSettings):
     # Rate limiting (Tier-S3 pilot-readiness). Defaults to disabled in test
     # env so the suite doesn't flake on parallel requests. `default` applies
     # to every authenticated v1 route; `upload` overrides for S3-cost
-    # endpoints (defect photos, report generation, org logo). Behind a proxy,
-    # the key function uses get_remote_address which sees the proxy's IP —
-    # configure trusted-proxy support before pilot if deploying behind a
-    # CDN / load balancer.
+    # endpoints (defect photos, report generation, org logo). Behind Render's
+    # edge the key is the rightmost PUBLIC X-Forwarded-For entry that is not
+    # one of `trusted_proxies` (see app/middleware/rate_limit.py): the
+    # edge's own addresses, comma-separated IPs or CIDRs, for an edge that
+    # appends a public hop of its own. Set it from the three-request probe at
+    # `GET /api/v1/ops/client-ip` (bare, spoofed header, duplicated header),
+    # never from assumption, and REDEPLOY: settings are cached per process.
     rate_limit_enabled: bool = True
     rate_limit_default: str = "60/minute"
     rate_limit_upload: str = "5/minute"
+    rate_limit_trusted_proxies: str = ""
     # Stricter than the default — public, no-auth endpoint vulnerable to
     # form-spam. 10/min/IP allows legitimate users (typos, double-clicks)
     # but blocks bot bursts.

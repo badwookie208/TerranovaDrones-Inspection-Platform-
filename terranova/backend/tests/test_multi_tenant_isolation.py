@@ -688,6 +688,11 @@ KNOWN_ISOLATION_COVERED: set[tuple[str, str]] = {
     ("POST", "/api/v1/leads/free-flight-request"),
     ("GET", "/api/v1/leads"),
     ("PATCH", "/api/v1/leads/{lead_id}"),
+    # Rate-limit probe (#906) — staff-only (require_staff), reads NOTHING
+    # from the database: it echoes the request's own X-Forwarded-For header,
+        # header model can be measured. No org data in or out. Multi-tenant N/A;
+    # tests/test_rate_limit.py asserts 401 anonymous / 403 customer roles.
+    ("GET", "/api/v1/ops/client-ip"),
     # In-app customer onboarding (customer-onboarding-2026-07-11.md PR 3) —
     # staff-only (require_staff) + inherently cross-org: it CREATES a new
     # customer org + its first (pending) user. There is no caller org to
