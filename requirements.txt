@@ -71,11 +71,11 @@ pytest-qt==4.5.0
 # field-tablet UI shipped as a vanilla HTML/JS form served by a small
 # FastAPI app running on a QThread inside the operator GUI. Pinned to
 # the same posture as PySide6 / numpy: known-stable release line.
-# uvicorn==0.52.4 was already a transitive dep via streamlit; pinning
+# uvicorn==0.54.0 was already a transitive dep via streamlit; pinning
 # both explicitly so the field-tablet server doesn't drift on env
 # refreshes.
 fastapi==0.141.1
-uvicorn==0.52.4
+uvicorn==0.54.0
 # httpx pulled in for fastapi.testclient.TestClient (which we use to drive
 # the field-tablet endpoints in tests without binding a real port).
 httpx==0.28.1
