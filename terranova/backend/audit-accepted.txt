@@ -1,0 +1,9 @@
+# Advisories the dependency audit reports but that are accepted for now.
+# Read by scripts/check_dependency_audit.py.
+#
+#   <package>  <advisory id or alias>  <review-by YYYY-MM-DD>  <reason>
+#
+# An entry covers that advisory on that package only. The advisory counts as
+# open again after the review-by date, or as soon as it lists a fixed release.
+
+pillow  GHSA-rr9w-vmjp-9cg9  2027-03-31  Pillow ImageMath division/modulo hardware exception; no fixed release as of 2026-12-27 and nothing in this repo calls ImageMath
