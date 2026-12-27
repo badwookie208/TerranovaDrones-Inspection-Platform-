@@ -100,7 +100,7 @@ pytesseract==0.3.13
 # facing chat surface (Streamlit). MIT license. Calls gated on
 # ANTHROPIC_API_KEY at runtime so a fresh install without a key gracefully
 # degrades rather than crashing.
-anthropic==2.2.0
+anthropic==2.25.0
 
 # Customer deliverable shipping (tnv/delivery/). v1 of the "last-mile"
 # delivery path (PR #73): boto3 for S3 upload + pre-signed URL generation;
