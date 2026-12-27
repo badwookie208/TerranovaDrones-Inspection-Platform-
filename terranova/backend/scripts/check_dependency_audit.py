@@ -14,9 +14,17 @@ trusted:
 
   * no report, or a report listing no packages;
   * a package pip-audit skipped (it was not looked up);
+  * a package with no version, listed twice, or otherwise malformed;
   * a pin in constraints.txt that is not in the report at that exact version
-    (the constraints were not what got installed, so what was audited is not
-    what production runs).
+    (the constraints were not what got installed).
+
+WHAT A GREEN RUN DOES AND DOES NOT SAY
+--------------------------------------
+constraints.txt pins the direct dependencies and a few transitive ones; every
+other transitive package floats. A green run says: the pins, plus the
+transitive versions a build TODAY resolves, carry no open advisory. It does
+not say the image deployed last week holds those transitive versions -- that
+image keeps whatever it resolved when it was built, until the next deploy.
 
 Exit codes: 0 nothing open; 1 at least one open advisory (or an acceptance
 past its review date); 2 the audit cannot be trusted.
@@ -25,11 +33,13 @@ ACCEPTED ADVISORIES
 -------------------
 `audit-accepted.txt`, one per line:
 
-    <advisory id>  <review-by YYYY-MM-DD>  <reason>
+    <package>  <advisory id>  <review-by YYYY-MM-DD>  <reason>
 
-The id may be the advisory's id or any of its aliases. After the review date
-the advisory counts as open again, so an acceptance is a decision with a date
-on it and not a permanent mute.
+The id may be the advisory's id or any of its aliases. An acceptance covers
+that advisory on that package only. It stops applying, and the advisory counts
+as open again, after the review date or as soon as the advisory lists a fixed
+release -- so an acceptance is a decision with a date on it, not a permanent
+mute.
 """
 from __future__ import annotations
 
@@ -41,9 +51,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
 
-# Installer tooling that lives in every virtual environment. It is not an
-# application dependency and the image upgrades pip itself at build time.
-TOOLING = frozenset({"pip", "setuptools", "wheel"})
+# pip lives in every virtual environment, is not an application dependency,
+# and the Dockerfile upgrades it at build time. Nothing else is left out: if
+# setuptools or wheel is in the audited environment, a runtime dependency
+# pulled it in and production has it too.
+TOOLING = frozenset({"pip"})
 
 EXIT_CLEAN, EXIT_OPEN, EXIT_UNTRUSTED = 0, 1, 2
 
@@ -59,8 +71,8 @@ def canonical(name: str) -> str:
 def read_pins(path: Path) -> dict[str, str]:
     """`name==version` lines of a constraints file, by canonical name."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, ValueError) as exc:
         raise AuditInputError(f"cannot read constraints file {path}: {exc}") from exc
     pins: dict[str, str] = {}
     for number, raw in enumerate(lines, 1):
@@ -72,7 +84,10 @@ def read_pins(path: Path) -> dict[str, str]:
             raise AuditInputError(
                 f"{path}:{number}: not a `name==version` pin: {raw.strip()!r}"
             )
-        pins[canonical(match.group(1))] = match.group(2)
+        name = canonical(match.group(1))
+        if name in pins:
+            raise AuditInputError(f"{path}:{number}: {name} is pinned twice")
+        pins[name] = match.group(2)
     if not pins:
         raise AuditInputError(f"{path} holds no pins")
     return pins
@@ -80,33 +95,39 @@ def read_pins(path: Path) -> dict[str, str]:
 
 @dataclass(frozen=True)
 class Acceptance:
+    package: str
     advisory: str
     review_by: date
     reason: str
 
 
-def read_accepted(path: Path) -> dict[str, Acceptance]:
+def read_accepted(path: Path) -> dict[tuple[str, str], Acceptance]:
+    """Acceptances keyed by (canonical package, upper-case advisory id)."""
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except OSError as exc:
+        lines = path.read_text(encoding="utf-8-sig").splitlines()
+    except (OSError, ValueError) as exc:
         raise AuditInputError(f"cannot read accepted-advisories file {path}: {exc}") from exc
-    accepted: dict[str, Acceptance] = {}
+    accepted: dict[tuple[str, str], Acceptance] = {}
     for number, raw in enumerate(lines, 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             continue
-        parts = line.split(None, 2)
-        if len(parts) < 3:
+        parts = line.split(None, 3)
+        if len(parts) < 4:
             raise AuditInputError(
-                f"{path}:{number}: expected `<id> <review-by YYYY-MM-DD> <reason>`"
+                f"{path}:{number}: expected "
+                "`<package> <id> <review-by YYYY-MM-DD> <reason>`"
             )
         try:
-            review_by = date.fromisoformat(parts[1])
+            review_by = date.fromisoformat(parts[2])
         except ValueError as exc:
             raise AuditInputError(
-                f"{path}:{number}: review-by date {parts[1]!r} is not YYYY-MM-DD"
+                f"{path}:{number}: review-by date {parts[2]!r} is not YYYY-MM-DD"
             ) from exc
-        accepted[parts[0].upper()] = Acceptance(parts[0], review_by, parts[2])
+        key = (canonical(parts[0]), parts[1].upper())
+        if key in accepted:
+            raise AuditInputError(f"{path}:{number}: {parts[0]} {parts[1]} is listed twice")
+        accepted[key] = Acceptance(key[0], parts[1], review_by, parts[3])
     return accepted
 
 
@@ -140,7 +161,7 @@ class Verdict:
 def judge(
     report: dict,
     pins: dict[str, str],
-    accepted: dict[str, Acceptance],
+    accepted: dict[tuple[str, str], Acceptance],
     today: date,
 ) -> Verdict:
     verdict = Verdict()
@@ -149,41 +170,63 @@ def judge(
         verdict.untrusted.append("the report lists no packages")
         return verdict
 
+    # None = the package was in the report but not usably audited.
     seen: dict[str, str | None] = {}
-    used: set[str] = set()
+    used: set[tuple[str, str]] = set()
     for dep in dependencies:
-        name = canonical(str(dep.get("name", "")))
+        if not isinstance(dep, dict) or not isinstance(dep.get("name"), str) or not dep["name"]:
+            verdict.untrusted.append(f"malformed report entry: {dep!r:.80}")
+            continue
+        name = canonical(dep["name"])
         if name in TOOLING:
             continue
+        if name in seen:
+            verdict.untrusted.append(f"{name}: listed more than once in the report")
+            continue
+        seen[name] = None
         if "skip_reason" in dep:
-            seen[name] = None
             verdict.untrusted.append(
                 f"{name}: skipped by pip-audit ({dep['skip_reason']})"
             )
             continue
         version = dep.get("version")
+        vulns = dep.get("vulns")
+        if not isinstance(version, str) or not version or not isinstance(vulns, list):
+            verdict.untrusted.append(f"{name}: report entry has no version or no advisory list")
+            continue
         seen[name] = version
         verdict.audited += 1
         reported: set[str] = set()
-        for vuln in dep.get("vulns") or []:
-            ids = [str(vuln.get("id", ""))] + [str(a) for a in vuln.get("aliases") or []]
-            ids = [i for i in ids if i]
-            key = ids[0] if ids else "?"
-            if key in reported:
+        for vuln in vulns:
+            if not isinstance(vuln, dict):
+                verdict.untrusted.append(f"{name}: malformed advisory entry")
                 continue
-            reported.add(key)
-            fix = ", ".join(vuln.get("fix_versions") or []) or "no fixed release"
+            raw_ids = [vuln.get("id"), *(vuln.get("aliases") or [])]
+            ids = [i for i in raw_ids if isinstance(i, str) and i]
+            if not ids:
+                verdict.untrusted.append(f"{name}: an advisory with no id")
+                continue
+            if ids[0] in reported:
+                continue
+            reported.add(ids[0])
+            fixes = [f for f in (vuln.get("fix_versions") or []) if f]
+            fix = ", ".join(map(str, fixes)) or "no fixed release"
             label = f"{name} {version}: {' / '.join(ids)} (fix: {fix})"
-            match = next((accepted[i.upper()] for i in ids if i.upper() in accepted), None)
-            if match is None:
+            key = next(((name, i.upper()) for i in ids if (name, i.upper()) in accepted), None)
+            if key is None:
                 verdict.open.append(label)
-            elif today > match.review_by:
-                used.add(match.advisory.upper())
+                continue
+            used.add(key)
+            match = accepted[key]
+            if today > match.review_by:
                 verdict.open.append(
                     f"{label} -- acceptance was due for review on {match.review_by}"
                 )
+            elif fixes:
+                verdict.open.append(
+                    f"{label} -- was accepted, but a fixed release now exists"
+                )
             else:
-                used.add(match.advisory.upper())
                 verdict.accepted.append(
                     f"{label} -- accepted until {match.review_by}: {match.reason}"
                 )
@@ -197,9 +240,10 @@ def judge(
             verdict.untrusted.append(
                 f"{name}: audited {seen[name]} but constraints.txt pins {pinned}"
             )
+        # seen[name] is None: already recorded above as not usably audited.
 
     verdict.unused_acceptances = sorted(
-        a.advisory for key, a in accepted.items() if key not in used
+        f"{a.package} {a.advisory}" for key, a in accepted.items() if key not in used
     )
     return verdict
 
@@ -234,7 +278,7 @@ def main(argv: list[str] | None = None) -> int:
     for line in verdict.open:
         print(f"OPEN: {line}")
     if verdict.untrusted:
-        print("AUDIT NOT TRUSTED: what was audited is not what constraints.txt pins.")
+        print("AUDIT NOT TRUSTED: this run cannot say whether the pinned set is clean.")
     elif verdict.open:
         print(f"{len(verdict.open)} open advisory(ies).")
     else:

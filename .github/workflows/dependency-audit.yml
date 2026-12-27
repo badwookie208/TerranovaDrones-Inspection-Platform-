@@ -9,7 +9,9 @@ name: Dependency audit
 #
 # It installs the same thing the Dockerfile does (`-c constraints.txt ".[pdf]"`)
 # into its own environment, so transitive packages are audited too, at the
-# versions a build today would resolve.
+# versions a build TODAY would resolve. Most transitive packages are not pinned,
+# so green does not prove the image deployed last week holds those versions;
+# it holds what it resolved when it was built, until the next deploy.
 #
 # NOT a required check, deliberately: a newly published advisory turns this red
 # on every open PR, and that should be seen without blocking an unrelated merge.
