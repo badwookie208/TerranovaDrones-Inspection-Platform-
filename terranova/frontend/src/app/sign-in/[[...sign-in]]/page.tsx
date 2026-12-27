@@ -24,7 +24,7 @@ export default function SignInPage() {
         />
         <span className="text-sm font-semibold tracking-tight">Terranova Drones</span>
       </Link>
-      <SignIn afterSignInUrl="/dashboard" />
+      <SignIn fallbackRedirectUrl="/dashboard" />
       <Link
         href="/"
         className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"

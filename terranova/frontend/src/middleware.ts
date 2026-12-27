@@ -14,8 +14,9 @@ const isProtectedRoute = createRouteMatcher([
 ]);
 
 // Construct once; if dev bypass is on we never call it.
-const clerk = clerkMiddleware((auth, req) => {
-  if (isProtectedRoute(req)) auth().protect();
+// @clerk/nextjs 6+: `protect` hangs off `auth` itself and is async — await it.
+const clerk = clerkMiddleware(async (auth, req) => {
+  if (isProtectedRoute(req)) await auth.protect();
 });
 
 export default function middleware(req: NextRequest) {
