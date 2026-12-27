@@ -74,8 +74,12 @@ botocore==1.43.74
 pyshp==3.1.6
 sentry-sdk==2.68.0
 svix==1.99.1
-pillow==12.3.0
-pillow-heif==1.5.0
+# 2026-12-26: 12.3.0 carried 44 advisories (5 critical heap overflows in the
+# JPEG/TIFF/FPX decoders) and the report worker decodes uploaded defect photos
+# with Image.open; all fixed in 13.0.0. pillow-heif 1.9.0 is the first release
+# built against Pillow 13 (it requires pillow>=13). Move them together.
+pillow==13.0.0
+pillow-heif==1.9.0
 
 # The [pdf] extra. CI never installs this — only the Docker build does — so a
 # break here is invisible until deploy. Pinned so at least it breaks the same
