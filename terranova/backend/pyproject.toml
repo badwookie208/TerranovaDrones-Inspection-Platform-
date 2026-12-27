@@ -14,7 +14,7 @@ dependencies = [
     "pydantic[email]>=2.7.0",
     "pydantic-settings>=2.3.0",
     "structlog>=24.1.0",
-    "PyJWT[crypto]>=2.8.0",
+    "PyJWT[crypto]>=2.15.1",
     "httpx>=0.27.0",
     "python-dotenv>=1.0.0",
     "jinja2>=3.1.0",
@@ -47,7 +47,7 @@ dev = [
 # reporting service (Prompt 09). Keeping it optional so the base install stays
 # trivial on Windows. Install with `pip install -e .[pdf]` when you need it.
 pdf = [
-    "weasyprint>=62.0",
+    "weasyprint>=70.0",
 ]
 
 [tool.pytest.ini_options]
