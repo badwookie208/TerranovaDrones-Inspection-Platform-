@@ -1,0 +1,69 @@
+name: Dependency audit
+
+# Looks up known advisories for what the backend image actually installs.
+#
+# WHY THIS EXISTS: production resolves from terranova/backend/constraints.txt,
+# and GitHub's dependency graph does not read that file, so Dependabot ALERTS
+# never covered production's pins. On 2026-12-26 an OSV query of the file found
+# PyJWT and WeasyPrint advisories that no alert had ever raised.
+#
+# It installs the same thing the Dockerfile does (`-c constraints.txt ".[pdf]"`)
+# into its own environment, so transitive packages are audited too, at the
+# versions a build today would resolve.
+#
+# NOT a required check, deliberately: a newly published advisory turns this red
+# on every open PR, and that should be seen without blocking an unrelated merge.
+# The weekly run covers weeks with no PR; GitHub emails the failure.
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  schedule:
+    - cron: '0 14 * * 1'   # Mondays 14:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    name: pip-audit (terranova/backend)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terranova/backend
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Python 3.13
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+
+      - name: Install what the image installs, into its own environment
+        run: |
+          python -m venv "$RUNNER_TEMP/audited"
+          "$RUNNER_TEMP/audited/bin/python" -m pip install -c constraints.txt ".[pdf]"
+
+      - name: Install pip-audit (outside the audited environment)
+        run: python -m pip install pip-audit==2.10.1
+
+      - name: Look up advisories
+        # pip-audit exits 1 for a finding AND for a network failure, so its
+        # exit code is ignored here; the next step judges the report file and
+        # fails if there is none.
+        run: |
+          site=$("$RUNNER_TEMP/audited/bin/python" -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")
+          rm -f "$RUNNER_TEMP/audit.json"
+          pip-audit --path "$site" --vulnerability-service osv \
+            --format json --output "$RUNNER_TEMP/audit.json" \
+            --progress-spinner off || echo "pip-audit exited $?"
+
+      - name: Judge the report
+        run: |
+          python scripts/check_dependency_audit.py \
+            --audit-json "$RUNNER_TEMP/audit.json" \
+            --constraints constraints.txt \
+            --accepted audit-accepted.txt
