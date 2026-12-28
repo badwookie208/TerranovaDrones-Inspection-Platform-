@@ -47,7 +47,7 @@ tomli_w==1.2.0
 # deployment). Added 2026-05-31 for the operator desktop GUI (PR
 # feat/terranova-hmi-shell), which replaces the bin/tnv-*.ps1 wizards as
 # the office operator's primary workflow surface.
-PySide6==6.12.0
+PySide6==6.12.1
 
 # Detection Review UI (frontend/app.py)
 # streamlit bumped 1.45.1 -> 1.57.0 on 2026-05-23 to clear a fresh-install
