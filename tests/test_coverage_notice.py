@@ -152,3 +152,83 @@ def test_the_orthomosaic_path_is_silence(tmp_path):
     coverage = _summarize_coverage([], _CFG, [])
     _write(tmp_path, {"coverage": coverage})
     assert coverage_notice(tmp_path) is None
+
+
+# --- frames dropped before detection -----------------------------------------
+# Block 087 sortie 3 lost 201 of 432 frames to a per-frame quality flag. The
+# run-level gate is 50 %, so the run carried on, and the fill figure is computed
+# over the kept frames only -- it cannot show the loss.
+
+
+def _healthy_with_drops(flown: int, kept: int) -> dict:
+    sink: list = []
+    mask = np.zeros((512, 640), dtype=bool)
+    mask.reshape(-1)[: int(0.336 * 512 * 640)] = True
+    for _ in range(kept):
+        _sink_frame_coverage(sink, mask, [_Box(10, 10)], GSD)
+    coverage = _summarize_coverage(sink, _CFG, _box_poses(), frames_flown=flown)
+    assert "coverage_warning" not in coverage  # fill is fine; only frames are lost
+    return coverage
+
+
+def test_a_run_that_lost_nearly_half_its_frames_says_so(tmp_path):
+    _write(tmp_path, {
+        "coverage": _healthy_with_drops(432, 231),
+        "quality_flag_frame_counts": {
+            "scene_temps_implausible": 201, "rtk_absent_acknowledged": 432},
+    })
+
+    notice = coverage_notice(tmp_path)
+
+    assert notice is not None
+    assert "201 of the 432 frames flown (47%)" in notice
+    assert "201 for scene temperatures" in notice
+    assert "432 for" not in notice  # a non-blocking flag is not a reason
+
+
+def test_ordinary_frame_loss_is_silence(tmp_path):
+    """The worst complete-looking run on record lost 19.3 %."""
+    _write(tmp_path, {"coverage": _healthy_with_drops(1000, 807)})
+    assert coverage_notice(tmp_path) is None
+
+
+def test_the_dropped_frames_line_is_added_to_the_fill_warning_not_instead(tmp_path):
+    sink: list = []
+    mask = np.zeros((512, 640), dtype=bool)
+    mask.reshape(-1)[: int(0.067 * 512 * 640)] = True
+    for _ in range(5):
+        _sink_frame_coverage(sink, mask, [_Box(10, 10)], GSD)
+    coverage = _summarize_coverage(sink, _CFG, _box_poses(), frames_flown=10)
+    assert "coverage_warning" in coverage
+    _write(tmp_path, {"coverage": coverage})
+
+    lines = coverage_notice(tmp_path).split("\n")
+
+    assert len(lines) == 2
+    assert "5 of the 10 frames flown" in lines[0]
+    assert "may be missing" in lines[1]
+
+
+def test_an_older_summary_without_frames_flown_uses_the_extraction_count(tmp_path):
+    """Sortie 3's own summary predates ``frames_flown``."""
+    coverage = _healthy_with_drops(432, 231)
+    for key in ("frames_flown", "frames_not_measured", "frames_not_measured_fraction"):
+        coverage.pop(key, None)
+    _write(tmp_path, {"coverage": coverage, "total_extractions": 432})
+
+    assert "201 of the 432 frames flown" in coverage_notice(tmp_path)
+
+
+def test_no_flight_count_at_all_is_not_guessed(tmp_path):
+    coverage = _healthy_with_drops(432, 231)
+    for key in ("frames_flown", "frames_not_measured", "frames_not_measured_fraction"):
+        coverage.pop(key, None)
+    _write(tmp_path, {"coverage": coverage})
+    assert coverage_notice(tmp_path) is None
+
+
+def test_every_blocking_flag_has_plain_words():
+    from thermography.extract.solar.quality import BLOCKING_FLAGS
+    from tnv.coverage_notice import BLOCKING_FLAG_WORDS
+
+    assert set(BLOCKING_FLAG_WORDS) == set(BLOCKING_FLAGS)

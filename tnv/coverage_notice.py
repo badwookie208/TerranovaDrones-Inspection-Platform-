@@ -8,8 +8,13 @@ this module existed nothing read that key, so the one per-run signal that would
 have shown block 072's under-masking was visible only to someone who opened the
 JSON file.
 
-This module READS the warning. It does not decide when there is one: the band
-lives in ``tnv.detect._summarize_coverage`` and nowhere else.
+This module READS the fill warning. It does not decide when there is one: that
+band lives in ``tnv.detect._summarize_coverage`` and nowhere else.
+
+It also says when a large share of the frames flown never reached the detector
+(:data:`DROPPED_FRAMES_NOTICE_FRACTION`). That is a second, separate way for
+part of an array to go unexamined, and the fill figure cannot show it because it
+is computed over the frames that were kept.
 """
 from __future__ import annotations
 
@@ -34,6 +39,34 @@ COVERAGE_STATUS_SUFFIX = " Coverage notice — read the log."
 COVERAGE_DELIVERED_SUFFIX = (
     " Coverage notice on a run that was DELIVERED — read the log now."
 )
+
+#: Share of frames flown that must be EXCEEDED before the dropped-frames notice
+#: appears. A frame carrying a blocking quality flag yields no findings and no
+#: coverage row; Detect only stops the run when one flag exceeds 50 % of frames.
+#:
+#: Block 087 sortie 3 (2026-08-11) lost 201 of 432 frames (46.5 %) under that
+#: gate and said nothing. The complete-looking runs on record lost 2.5 %, 4.4 %,
+#: 5.0 %, 7.3 % and 19.3 %. 0.25 sits in that gap. It is a judgement from six
+#: runs on one site, not a calibrated figure, and it only decides when the
+#: operator is TOLD — it blocks nothing.
+DROPPED_FRAMES_NOTICE_FRACTION: float = 0.25
+
+#: Plain words for each blocking flag (``thermography.extract.solar.quality.
+#: BLOCKING_FLAGS``). Kept here rather than imported because that module pulls in
+#: the whole extraction stack; a test pins the two sets equal.
+BLOCKING_FLAG_WORDS: dict[str, str] = {
+    "scene_temps_implausible": (
+        "scene temperatures that did not look plausible against the recorded "
+        "air temperature"
+    ),
+    "irradiance_too_low": "irradiance too low",
+    "wind_too_high": "wind too high",
+    "gsd_too_coarse": "too coarse a ground resolution",
+    "radiometric_validation_failed": "failed radiometric validation",
+    "saturated": "a saturated sensor",
+    "nuc_stale": "a stale sensor calibration",
+    "rtk_lost": "lost RTK positioning",
+}
 
 _NEXT_STEP = (
     "First check the module nameplate ([loss_model].module_w_dc) and the site's "
@@ -80,13 +113,51 @@ def _not_checked_notice(coverage: dict) -> Optional[str]:
     )
 
 
+def _dropped_frames_notice(summary: dict, coverage: dict) -> Optional[str]:
+    """A notice when a large share of the frames flown was never examined."""
+    measured = _number(coverage.get("frames_measured"))
+    # Summaries written before 2026-09 carry no ``frames_flown``; the run's
+    # extraction count is the same number under its older name.
+    flown = _number(coverage.get("frames_flown"))
+    if flown is None:
+        flown = _number(summary.get("total_extractions"))
+    if not measured or not flown or flown <= measured:
+        return None  # nothing dropped, unknown, or the all-dropped case above
+    dropped = int(flown - measured)
+    if dropped / flown <= DROPPED_FRAMES_NOTICE_FRACTION:
+        return None
+
+    counts = summary.get("quality_flag_frame_counts")
+    reasons = []
+    if isinstance(counts, dict):
+        for flag, words in BLOCKING_FLAG_WORDS.items():
+            n = _number(counts.get(flag))
+            if n:
+                reasons.append(f"{int(n)} for {words}")
+    why = f" Frames set aside: {'; '.join(reasons)}." if reasons else ""
+    return (
+        f"Coverage warning: {dropped} of the {int(flown)} frames flown "
+        f"({dropped / flown:.0%}) were set aside before detection and were not "
+        f"examined, so faults in the area they cover are missing from this run."
+        f"{why} Detect does not stop a run for this. ""Check whether another sortie covers the same passes; if "
+        "not, that part of the array has not been inspected."
+    )
+
+
+def _join(*parts: Optional[str]) -> Optional[str]:
+    kept = [p for p in parts if p]
+    return "\n".join(kept) if kept else None
+
+
 def coverage_notice(site_dir: "str | Path") -> Optional[str]:
     """The operator-facing coverage notice for the site's latest Detect run.
 
     ``None`` means there is nothing to say: no summary file (Detect has not run
     here), no per-frame coverage at all (the orthomosaic path), or a run that
     was checked and is inside the band. A frame-based run whose check could not
-    run gets a "not checked" notice — see :func:`_not_checked_notice`. An unreadable or malformed summary is NOT silence — it
+    run gets a "not checked" notice — see :func:`_not_checked_notice`. A run
+    that lost a large share of its frames gets a line saying so, before any fill
+    line. An unreadable or malformed summary is NOT silence — it
     returns :data:`UNREADABLE_NOTICE`, because "could not check" must not look
     the same as "checked and fine".
     """
@@ -104,6 +175,13 @@ def coverage_notice(site_dir: "str | Path") -> Optional[str]:
         return None
     if not isinstance(coverage, dict):
         return UNREADABLE_NOTICE
+    return _join(
+        _dropped_frames_notice(summary, coverage), _fill_notice(coverage)
+    )
+
+
+def _fill_notice(coverage: dict) -> Optional[str]:
+    """The fill-ratio half: Detect's own warning, or "not checked"."""
     raw = coverage.get("coverage_warning")
     if not raw:
         return _not_checked_notice(coverage)
@@ -134,5 +212,6 @@ def coverage_notice(site_dir: "str | Path") -> Optional[str]:
 
 
 __all__ = ["coverage_notice", "COVERAGE_STATUS_SUFFIX", "COVERAGE_DELIVERED_SUFFIX",
+           "DROPPED_FRAMES_NOTICE_FRACTION", "BLOCKING_FLAG_WORDS",
            "UNREADABLE_NOTICE",
            "SUMMARY_RELPATH"]
