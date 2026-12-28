@@ -183,11 +183,12 @@ def test_a_run_that_lost_nearly_half_its_frames_says_so(tmp_path):
     assert notice is not None
     assert "201 of the 432 frames flown (47%)" in notice
     assert "201 for scene temperatures" in notice
+    assert "may be missing" in notice  # kept neighbours can overlap: not "are"
     assert "432 for" not in notice  # a non-blocking flag is not a reason
 
 
 def test_ordinary_frame_loss_is_silence(tmp_path):
-    """The worst complete-looking run on record lost 19.3 %."""
+    """The worst complete-looking run on record lost 19.1 %."""
     _write(tmp_path, {"coverage": _healthy_with_drops(1000, 807)})
     assert coverage_notice(tmp_path) is None
 
@@ -232,3 +233,29 @@ def test_every_blocking_flag_has_plain_words():
     from tnv.coverage_notice import BLOCKING_FLAG_WORDS
 
     assert set(BLOCKING_FLAG_WORDS) == set(BLOCKING_FLAGS)
+
+
+def test_the_notice_starts_just_above_a_quarter_of_the_frames(tmp_path):
+    _write(tmp_path, {"coverage": _healthy_with_drops(100, 75)})
+    assert coverage_notice(tmp_path) is None
+    _write(tmp_path, {"coverage": _healthy_with_drops(100, 74)})
+    assert "26 of the 100 frames flown" in coverage_notice(tmp_path)
+
+
+def test_a_real_orthomosaic_run_is_silence(tmp_path):
+    """Detect passes frames_flown=1 for an ortho with an empty sink; without
+    site.toml saying so, that reads as "none of the 1 frames were measured"."""
+    coverage = _summarize_coverage([], _CFG, [], frames_flown=1)
+    _write(tmp_path, {"coverage": coverage})
+    assert "none of the 1 frames" in coverage_notice(tmp_path)  # doubt keeps the warning
+
+    (tmp_path / "site.toml").write_text(
+        '[detect]\nsource_type = "validated_ortho"\n', encoding="utf-8")
+    assert coverage_notice(tmp_path) is None
+
+
+def test_a_frame_run_that_measured_nothing_still_warns(tmp_path):
+    (tmp_path / "site.toml").write_text(
+        '[detect]\nsource_type = "rjpeg_frame"\n', encoding="utf-8")
+    _write(tmp_path, {"coverage": _summarize_coverage([], _CFG, [], frames_flown=432)})
+    assert "none of the 432 frames" in coverage_notice(tmp_path)

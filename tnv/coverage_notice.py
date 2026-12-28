@@ -42,13 +42,17 @@ COVERAGE_DELIVERED_SUFFIX = (
 
 #: Share of frames flown that must be EXCEEDED before the dropped-frames notice
 #: appears. A frame carrying a blocking quality flag yields no findings and no
-#: coverage row; Detect only stops the run when one flag exceeds 50 % of frames.
+#: coverage row. Detect never stops for this: it marks the run unpublishable
+#: (for ``scene_temps_implausible``, only once the flag exceeds 50 % of frames)
+#: and still writes its outputs.
 #:
 #: Block 087 sortie 3 (2026-08-11) lost 201 of 432 frames (46.5 %) under that
-#: gate and said nothing. The complete-looking runs on record lost 2.5 %, 4.4 %,
-#: 5.0 %, 7.3 % and 19.3 %. 0.25 sits in that gap. It is a judgement from six
-#: runs on one site, not a calibrated figure, and it only decides when the
-#: operator is TOLD — it blocks nothing.
+#: gate and said nothing. The other five runs on record with a coverage block
+#: lost 2.3 %, 4.3 %, 5.0 %, 7.3 % and 19.1 % (measured 2026-12-28 from the
+#: summaries on disk). Nothing lies between 19.1 % and 46.5 %, so any cut in
+#: that gap fits equally: 0.25 is a judgement from six sorties of two blocks on
+#: one site, not a calibrated figure. It only decides when the operator is
+#: TOLD — it blocks nothing.
 DROPPED_FRAMES_NOTICE_FRACTION: float = 0.25
 
 #: Plain words for each blocking flag (``thermography.extract.solar.quality.
@@ -79,6 +83,24 @@ def _number(value: object) -> Optional[float]:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
     return float(value)
+
+
+def _is_ortho_run(site_dir: Path) -> bool:
+    """True only when site.toml positively says this is an orthomosaic run.
+
+    Detect records one "frame flown" for an orthomosaic and no per-frame
+    coverage, which is otherwise indistinguishable from a frame-based run in
+    which every frame was lost. Anything unreadable answers False, so the
+    doubtful case keeps its warning.
+    """
+    try:
+        import tomllib
+
+        with open(site_dir / "site.toml", "rb") as fh:
+            cfg = tomllib.load(fh)
+        return (cfg.get("detect") or {}).get("source_type") == "validated_ortho"
+    except (OSError, ValueError, AttributeError):
+        return False
 
 
 def _not_checked_notice(coverage: dict) -> Optional[str]:
@@ -116,7 +138,7 @@ def _not_checked_notice(coverage: dict) -> Optional[str]:
 def _dropped_frames_notice(summary: dict, coverage: dict) -> Optional[str]:
     """A notice when a large share of the frames flown was never examined."""
     measured = _number(coverage.get("frames_measured"))
-    # Summaries written before 2026-09 carry no ``frames_flown``; the run's
+    # Summaries written before 2026-08-12 (#640) carry no ``frames_flown``; the run's
     # extraction count is the same number under its older name.
     flown = _number(coverage.get("frames_flown"))
     if flown is None:
@@ -134,14 +156,21 @@ def _dropped_frames_notice(summary: dict, coverage: dict) -> Optional[str]:
             n = _number(counts.get(flag))
             if n:
                 reasons.append(f"{int(n)} for {words}")
-    why = f" Frames set aside: {'; '.join(reasons)}." if reasons else ""
+    # The flag counts are frames, but a frame can carry two flags, and a frame
+    # can also be lost to a processing error with no flag at all — so these are
+    # offered as what was flagged, not as a breakdown that must add up.
+    why = (
+        f" Frames flagged in this run: {'; '.join(reasons)} (a frame can have "
+        "more than one reason)."
+        if reasons else ""
+    )
     return (
         f"Coverage warning: {dropped} of the {int(flown)} frames flown "
-        f"({dropped / flown:.0%}) were set aside before detection and were not "
-        f"examined, so faults in the area they cover are missing from this run."
-        f"{why} Detect does not stop a run for this. Check whether another "
-        "sortie covers the same passes; if "
-        "not, that part of the array has not been inspected."
+        f"({dropped / flown:.0%}) were not examined, so faults in the area they "
+        f"cover may be missing from this run.{why} Detect does not stop a run "
+        "for this. Check whether neighbouring frames or another sortie cover "
+        "the same ground; if not, that part of the array may not have been "
+        "inspected."
     )
 
 
@@ -176,6 +205,10 @@ def coverage_notice(site_dir: "str | Path") -> Optional[str]:
         return None
     if not isinstance(coverage, dict):
         return UNREADABLE_NOTICE
+    if not _number(coverage.get("frames_measured")) and _is_ortho_run(
+        Path(site_dir)
+    ):
+        return None  # an orthomosaic has no per-frame coverage to report
     return _join(
         _dropped_frames_notice(summary, coverage), _fill_notice(coverage)
     )
