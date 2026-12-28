@@ -78,7 +78,7 @@ fastapi==0.161.1
 uvicorn==0.54.0
 # httpx pulled in for fastapi.testclient.TestClient (which we use to drive
 # the field-tablet endpoints in tests without binding a real port).
-httpx==0.28.1
+httpx==0.29.0
 # QR-code rendering for the LAN URL on the Field tablet panel; pilot scans
 # instead of typing the IP. Pure-Python except for an optional Pillow image
 # backend, which Pillow above already satisfies. MIT.
