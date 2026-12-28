@@ -139,7 +139,8 @@ def _dropped_frames_notice(summary: dict, coverage: dict) -> Optional[str]:
         f"Coverage warning: {dropped} of the {int(flown)} frames flown "
         f"({dropped / flown:.0%}) were set aside before detection and were not "
         f"examined, so faults in the area they cover are missing from this run."
-        f"{why} Detect does not stop a run for this. ""Check whether another sortie covers the same passes; if "
+        f"{why} Detect does not stop a run for this. Check whether another "
+        "sortie covers the same passes; if "
         "not, that part of the array has not been inspected."
     )
 
