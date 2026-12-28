@@ -68,7 +68,7 @@ structlog==26.1.0
 # an incident fix. Nothing scans this file automatically; the list came from an
 # OSV query of these pins.
 PyJWT==2.15.1
-httpx==0.28.1
+httpx==0.29.0
 python-dotenv==1.2.3
 jinja2==3.1.6
 python-multipart==0.0.32
