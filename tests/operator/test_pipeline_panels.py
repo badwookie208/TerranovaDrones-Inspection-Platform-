@@ -763,4 +763,4 @@ def test_process_panel_shows_detects_coverage_warning(qtbot, tmp_path, monkeypat
     assert notice is not None and "may be missing" in notice
     assert notice in panel._log.toPlainText()
     assert panel._status_label.text().startswith("Pipeline complete.")
-    assert "Coverage warning" in panel._status_label.text()
+    assert "Coverage notice" in panel._status_label.text()

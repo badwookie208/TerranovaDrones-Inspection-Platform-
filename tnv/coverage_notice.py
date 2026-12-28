@@ -26,7 +26,14 @@ UNREADABLE_NOTICE = (
 )
 
 #: Appended to a run panel's final status line when the run carries a notice.
-COVERAGE_STATUS_SUFFIX = " Coverage warning — read the log before delivering."
+COVERAGE_STATUS_SUFFIX = " Coverage notice — read the log."
+
+#: The same, for a run whose deliverable has already gone to the customer: the
+#: generic wording would tell the operator to read it "before" something that
+#: has happened.
+COVERAGE_DELIVERED_SUFFIX = (
+    " Coverage notice on a run that was DELIVERED — read the log now."
+)
 
 _NEXT_STEP = (
     "First check the module nameplate ([loss_model].module_w_dc) and the site's "
@@ -41,12 +48,45 @@ def _number(value: object) -> Optional[float]:
     return float(value)
 
 
+def _not_checked_notice(coverage: dict) -> Optional[str]:
+    """A notice for a run that has NO warning because the check never ran.
+
+    ``tnv.detect`` only compares against an expected fill when it can derive one
+    (capacity and nameplate present, enough GPS poses, a usable flight box). When
+    it cannot, it writes no warning — which is not the same as passing. Likewise
+    a flight where no frame was measured at all.
+    """
+    measured_frames = _number(coverage.get("frames_measured"))
+    flown = _number(coverage.get("frames_flown"))
+    if not measured_frames:
+        if flown:
+            return (
+                f"Coverage warning: none of the {int(flown)} frames flown were "
+                "measured, so no part of the array was examined in this run. "
+                "Have this run reviewed before anything is delivered."
+            )
+        # No frames and no flight count: the orthomosaic path, which has no
+        # per-frame coverage to check.
+        return None
+    if _number(coverage.get("measured_over_expected")) is not None:
+        return None  # checked, and inside the band
+    basis = coverage.get("expected_basis")
+    reason = str(basis) if basis else "no expected panel fill was recorded"
+    return (
+        f"Coverage was not checked for this run: {reason}. The run cannot tell "
+        "whether the whole array was examined. Set the site's DC capacity "
+        "([site].capacity_mw) and module nameplate ([loss_model].module_w_dc) in "
+        "site.toml so the next run can check."
+    )
+
+
 def coverage_notice(site_dir: "str | Path") -> Optional[str]:
     """The operator-facing coverage notice for the site's latest Detect run.
 
     ``None`` means there is nothing to say: no summary file (Detect has not run
-    here, or the run was not a frame-based solar run) or a summary with no
-    coverage warning. An unreadable or malformed summary is NOT silence — it
+    here), no per-frame coverage at all (the orthomosaic path), or a run that
+    was checked and is inside the band. A frame-based run whose check could not
+    run gets a "not checked" notice — see :func:`_not_checked_notice`. An unreadable or malformed summary is NOT silence — it
     returns :data:`UNREADABLE_NOTICE`, because "could not check" must not look
     the same as "checked and fine".
     """
@@ -66,7 +106,7 @@ def coverage_notice(site_dir: "str | Path") -> Optional[str]:
         return UNREADABLE_NOTICE
     raw = coverage.get("coverage_warning")
     if not raw:
-        return None
+        return _not_checked_notice(coverage)
 
     measured = _number(coverage.get("panel_area_fraction_median"))
     expected = _number(coverage.get("expected_panel_area_fraction"))
@@ -93,5 +133,6 @@ def coverage_notice(site_dir: "str | Path") -> Optional[str]:
     )
 
 
-__all__ = ["coverage_notice", "COVERAGE_STATUS_SUFFIX", "UNREADABLE_NOTICE",
+__all__ = ["coverage_notice", "COVERAGE_STATUS_SUFFIX", "COVERAGE_DELIVERED_SUFFIX",
+           "UNREADABLE_NOTICE",
            "SUMMARY_RELPATH"]

@@ -44,6 +44,7 @@ def test_no_summary_file_is_silence(tmp_path):
 def test_a_healthy_run_is_silence(tmp_path):
     coverage = _coverage_for_fill(0.336)
     assert "coverage_warning" not in coverage  # the premise
+    assert coverage["measured_over_expected"] is not None  # ...and it WAS checked
     _write(tmp_path, {"coverage": coverage})
     assert coverage_notice(tmp_path) is None
 
@@ -97,3 +98,57 @@ def test_a_malformed_summary_is_not_silence(tmp_path):
     assert coverage_notice(tmp_path) == UNREADABLE_NOTICE
     _write(tmp_path, {"coverage": "yes"})
     assert coverage_notice(tmp_path) == UNREADABLE_NOTICE
+
+
+# --- "no warning" because the check never ran is not "fine" ------------------
+
+
+def _unchecked_coverage(cfg) -> dict:
+    """The real summariser on an under-masked flight it cannot check."""
+    sink: list = []
+    mask = np.zeros((512, 640), dtype=bool)
+    mask.reshape(-1)[: int(0.067 * 512 * 640)] = True
+    for _ in range(5):
+        _sink_frame_coverage(sink, mask, [_Box(10, 10)], GSD)
+    return _summarize_coverage(sink, cfg, _box_poses())
+
+
+def test_an_under_masked_run_on_a_site_with_no_capacity_is_not_silence(tmp_path):
+    """The block-072 fill on a site.toml with no capacity_mw: Detect cannot derive
+    an expected fill, writes no warning, and the reader must still speak."""
+    coverage = _unchecked_coverage({"loss_model": {"module_w_dc": 400}})
+    assert "coverage_warning" not in coverage  # the premise
+    _write(tmp_path, {"coverage": coverage})
+
+    notice = coverage_notice(tmp_path)
+
+    assert notice is not None and notice.startswith("Coverage was not checked")
+    assert "capacity_mw" in notice
+
+
+def test_too_few_poses_is_reported_with_its_reason(tmp_path):
+    sink: list = []
+    _sink_frame_coverage(sink, np.ones((8, 8), dtype=bool), [_Box(4, 4)], GSD)
+    coverage = _summarize_coverage(sink, _CFG, _box_poses()[:2])
+    _write(tmp_path, {"coverage": coverage})
+
+    notice = coverage_notice(tmp_path)
+
+    assert notice is not None and "too few poses" in notice
+
+
+def test_a_flight_where_no_frame_was_measured_is_a_warning(tmp_path):
+    coverage = _summarize_coverage([], _CFG, _box_poses(), frames_flown=432)
+    assert coverage["frames_measured"] == 0  # the premise
+    _write(tmp_path, {"coverage": coverage})
+
+    notice = coverage_notice(tmp_path)
+
+    assert notice is not None and "none of the 432 frames" in notice
+
+
+def test_the_orthomosaic_path_is_silence(tmp_path):
+    """No frames and no flight count: there is no per-frame coverage to check."""
+    coverage = _summarize_coverage([], _CFG, [])
+    _write(tmp_path, {"coverage": coverage})
+    assert coverage_notice(tmp_path) is None

@@ -31,7 +31,11 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
-from tnv.coverage_notice import COVERAGE_STATUS_SUFFIX, coverage_notice
+from tnv.coverage_notice import (
+    COVERAGE_DELIVERED_SUFFIX,
+    COVERAGE_STATUS_SUFFIX,
+    coverage_notice,
+)
 from tnv.progress import RollingETA, format_eta
 from tnv.run_pipeline import DeliverOptions, configured_frames_dir
 
@@ -77,6 +81,7 @@ class RunInspectionPanel(PipelinePanelBase):
         self._stage_etas: dict[str, RollingETA] = {}
         self._result: object = None
         self._coverage_notice: str | None = None
+        self._run_site_dir: Path | None = None
         self._busy: bool = False
 
         layout = QVBoxLayout(self)
@@ -190,6 +195,7 @@ class RunInspectionPanel(PipelinePanelBase):
         self._busy = True
         self._result = None
         self._coverage_notice = None
+        self._run_site_dir = site_dir
         self._run_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
         self._status_label.setText("Running…")
@@ -297,7 +303,9 @@ class RunInspectionPanel(PipelinePanelBase):
         this, nothing displayed it. Read from the file rather than the
         stage payload so both run panels behave the same.
         """
-        site_dir = self._resolved_site_dir()
+        # The directory this RUN started on, not whatever site the panel is
+        # bound to now: a rebind mid-run must not read another site's summary.
+        site_dir = self._run_site_dir
         self._coverage_notice = (
             coverage_notice(site_dir) if site_dir is not None else None
         )
@@ -308,7 +316,10 @@ class RunInspectionPanel(PipelinePanelBase):
         # Readable stop (Priority #2): mark the gating stage failed + show the reason.
         self._stage_states[stage] = STAGE_STATE_FAILED
         self._refresh_stage_row(stage)
-        self._status_label.setText(f"Stopped at {stage}: {reason}")
+        self._status_label.setText(
+            f"Stopped at {stage}: {reason}"
+            + (COVERAGE_STATUS_SUFFIX if self._coverage_notice else "")
+        )
 
     def _on_finished(self, result: object) -> None:
         self._busy = False
@@ -329,8 +340,10 @@ class RunInspectionPanel(PipelinePanelBase):
         if self._coverage_notice:
             # Appended, never replacing: whether the run was delivered or routed
             # to review is still the first thing the operator needs to read.
+            delivered = getattr(result, "shipped", None) is not None
             self._status_label.setText(
-                self._status_label.text() + COVERAGE_STATUS_SUFFIX
+                self._status_label.text()
+                + (COVERAGE_DELIVERED_SUFFIX if delivered else COVERAGE_STATUS_SUFFIX)
             )
 
     def _on_failed(

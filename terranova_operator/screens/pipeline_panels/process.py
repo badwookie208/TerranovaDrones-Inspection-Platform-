@@ -70,6 +70,7 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._stage_states: dict[str, str] = {}
         self._result: dict | None = None
         self._coverage_notice: str | None = None
+        self._run_site_dir: Path | None = None
         self._busy: bool = False
 
         layout = QVBoxLayout(self)
@@ -223,6 +224,7 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._busy = True
         self._result = None
         self._coverage_notice = None
+        self._run_site_dir = site_dir
         self._run_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
         self._status_label.setText("Running pipeline…")
@@ -286,7 +288,9 @@ class ProcessPipelinePanel(PipelinePanelBase):
         this, nothing displayed it. Read from the file rather than the
         stage payload so both run panels behave the same.
         """
-        site_dir = self._resolved_site_dir()
+        # The directory this RUN started on, not whatever site the panel is
+        # bound to now: a rebind mid-run must not read another site's summary.
+        site_dir = self._run_site_dir
         self._coverage_notice = (
             coverage_notice(site_dir) if site_dir is not None else None
         )

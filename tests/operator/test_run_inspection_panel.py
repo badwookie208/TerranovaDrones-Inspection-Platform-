@@ -179,7 +179,7 @@ def test_a_coverage_warning_reaches_the_log_and_the_status_line(
     assert notice is not None and "may be missing" in notice
     assert notice in panel._log.toPlainText()
     assert panel.status_text().startswith("Complete.")
-    assert "Coverage warning" in panel.status_text()
+    assert "Coverage notice" in panel.status_text()
 
 
 def test_a_run_without_a_coverage_warning_says_nothing_about_coverage(
@@ -188,7 +188,10 @@ def test_a_run_without_a_coverage_warning_says_nothing_about_coverage(
     _patch_stages(monkeypatch, unpublishable=True)
     monkeypatch.setattr(
         run_pipeline, "detect_run",
-        _detect_writing({"coverage": {"panel_area_fraction_median": 0.336}}),
+        _detect_writing({"coverage": {
+            "frames_measured": 40, "panel_area_fraction_median": 0.336,
+            "expected_panel_area_fraction": 0.3369, "measured_over_expected": 0.997,
+            "expected_basis": "nameplate / flight bounding box"}}),
     )
     _site(tmp_path, '[customer]\nslug = "c1"\n')
     panel = RunInspectionPanel(tmp_path)
@@ -203,11 +206,16 @@ def test_a_run_without_a_coverage_warning_says_nothing_about_coverage(
     assert "overage" not in panel._log.toPlainText()
 
 
-def test_the_coverage_notice_does_not_outlive_its_run(qtbot, tmp_path, monkeypatch):
-    """A second run that produces no warning must not show the first run's."""
+def test_the_coverage_notice_does_not_follow_the_operator_to_another_site(
+    qtbot, tmp_path, monkeypatch
+):
+    """Binding the panel to a different site clears the previous site's notice."""
     _patch_stages(monkeypatch, unpublishable=True)
     monkeypatch.setattr(run_pipeline, "detect_run", _detect_writing(_WARNING_SUMMARY))
     _site(tmp_path, '[customer]\nslug = "c1"\n')
+    (tmp_path / "sites" / "s2").mkdir(parents=True)
+    (tmp_path / "sites" / "s2" / "site.toml").write_text(
+        '[customer]\nslug = "c1"\n', encoding="utf-8")
     panel = RunInspectionPanel(tmp_path)
     qtbot.addWidget(panel)
     panel.set_site("s1", "solar")
@@ -215,9 +223,65 @@ def test_the_coverage_notice_does_not_outlive_its_run(qtbot, tmp_path, monkeypat
     qtbot.waitUntil(lambda: not panel._busy, timeout=5000)
     assert panel.coverage_notice_text() is not None
 
-    monkeypatch.setattr(run_pipeline, "detect_run", _detect_writing({"coverage": {}}))
+    panel.set_site("s2", "solar")
+
+    assert panel.coverage_notice_text() is None
+    assert "overage" not in panel.status_text()
+
+
+def test_the_notice_is_read_from_the_site_the_run_started_on(
+    qtbot, tmp_path, monkeypatch
+):
+    """A rebind while Detect is running must not read the other site's summary."""
+    _patch_stages(monkeypatch, unpublishable=True)
+    _site(tmp_path, '[customer]\nslug = "c1"\n')
+    panel = RunInspectionPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("s1", "solar")
+    write = _detect_writing(_WARNING_SUMMARY)
+
+    def _detect(site_dir, on_progress=None):
+        panel._short_id = "somewhere-else"   # what a mid-run rebind does
+        return write(site_dir)
+
+    monkeypatch.setattr(run_pipeline, "detect_run", _detect)
     panel.start_inspection()
     qtbot.waitUntil(lambda: not panel._busy, timeout=5000)
 
-    assert panel.coverage_notice_text() is None
-    assert panel.status_text() == "Complete."
+    assert panel.coverage_notice_text() is not None
+
+
+def test_a_delivered_run_does_not_say_read_before_delivering(qtbot, tmp_path):
+    panel = RunInspectionPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel._coverage_notice = "Coverage warning: x"
+
+    panel._on_finished(SimpleNamespace(shipped=object(), needs_review=False))
+
+    text = panel.status_text()
+    assert text.startswith("Complete — delivered to the customer.")
+    assert "DELIVERED" in text and "before" not in text
+
+
+def test_a_run_routed_to_review_keeps_both_messages(qtbot, tmp_path):
+    panel = RunInspectionPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel._coverage_notice = "Coverage warning: x"
+
+    panel._on_finished(SimpleNamespace(shipped=None, needs_review=True))
+
+    text = panel.status_text()
+    assert "routed to review" in text and "Coverage notice" in text
+
+
+def test_a_gate_stop_after_detect_still_mentions_the_notice(qtbot, tmp_path):
+    panel = RunInspectionPanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel._stage_states = {"Deliver": "running"}
+    panel._coverage_notice = "Coverage warning: x"
+
+    panel._on_gate_stopped("Deliver", "no customer record")
+
+    text = panel.status_text()
+    assert text.startswith("Stopped at Deliver: no customer record")
+    assert "Coverage notice" in text
