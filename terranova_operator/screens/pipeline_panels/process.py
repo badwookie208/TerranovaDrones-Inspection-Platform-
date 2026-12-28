@@ -30,6 +30,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
 )
 
+from tnv.coverage_notice import COVERAGE_STATUS_SUFFIX, coverage_notice
 from tnv._stewardship import STEWARDSHIP_CALLOUT_TEXT, is_stewardship_domain
 
 from terranova_operator.screens._hint_widget import ValidationHintWidget
@@ -68,6 +69,8 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._worker: ProcessWorker | None = None
         self._stage_states: dict[str, str] = {}
         self._result: dict | None = None
+        self._coverage_notice: str | None = None
+        self._run_site_dir: Path | None = None
         self._busy: bool = False
 
         layout = QVBoxLayout(self)
@@ -192,6 +195,7 @@ class ProcessPipelinePanel(PipelinePanelBase):
         self._status_label.setText("Idle.")
         self._log.clear()
         self._result = None
+        self._coverage_notice = None
 
     def is_busy(self) -> bool:
         return self._busy
@@ -199,6 +203,9 @@ class ProcessPipelinePanel(PipelinePanelBase):
     # ------------------------------------------------------------------
     # public test affordances
     # ------------------------------------------------------------------
+
+    def coverage_notice_text(self) -> str | None:
+        return self._coverage_notice
 
     def stage_state(self, name: str) -> str:
         return self._stage_states.get(name, STAGE_STATE_PENDING)
@@ -216,6 +223,8 @@ class ProcessPipelinePanel(PipelinePanelBase):
 
         self._busy = True
         self._result = None
+        self._coverage_notice = None
+        self._run_site_dir = site_dir
         self._run_btn.setEnabled(False)
         self._cancel_btn.setEnabled(True)
         self._status_label.setText("Running pipeline…")
@@ -269,12 +278,32 @@ class ProcessPipelinePanel(PipelinePanelBase):
     def _on_stage_finished(self, name: str, _payload: object) -> None:
         self._stage_states[name] = STAGE_STATE_DONE
         self._refresh_stage_row(name)
+        if name == "Detect":
+            self._show_coverage_notice()
+
+    def _show_coverage_notice(self) -> None:
+        """Put Detect's coverage warning in front of the operator.
+
+        Detect writes it to detect_summary.json and carries on; before
+        this, nothing displayed it. Read from the file rather than the
+        stage payload so both run panels behave the same.
+        """
+        # The directory this RUN started on, not whatever site the panel is
+        # bound to now: a rebind mid-run must not read another site's summary.
+        site_dir = self._run_site_dir
+        self._coverage_notice = (
+            coverage_notice(site_dir) if site_dir is not None else None
+        )
+        if self._coverage_notice:
+            self._append_log(self._coverage_notice)
 
     def _on_finished(self, result: object) -> None:
         self._busy = False
         self._cancel_btn.setEnabled(False)
         self._run_btn.setEnabled(True)
-        self._status_label.setText("Pipeline complete.")
+        self._status_label.setText(
+            "Pipeline complete." + (COVERAGE_STATUS_SUFFIX if self._coverage_notice else "")
+        )
         self._result = result if isinstance(result, dict) else {}
         # The run just wrote new calibration audit events; refresh
         # the assistant panel's enablement so the operator sees the

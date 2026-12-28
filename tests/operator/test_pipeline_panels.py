@@ -723,3 +723,44 @@ def test_pipeline_panel_signal_proxied_via_intake_signal(
     review._on_submit()
 
     assert received == ["acme-sig-2026-05-31"]
+
+
+def test_process_panel_shows_detects_coverage_warning(qtbot, tmp_path, monkeypatch):
+    """Detect writes the warning into detect_summary.json and carries on; the
+    panel has to put it in front of the operator (2026-12-28: nothing did)."""
+    import json
+
+    make_synthetic_customer(tmp_path, "acme")
+    make_synthetic_site(
+        tmp_path, "acme-run-2026-05-31", name="Run", customer_slug="acme"
+    )
+    _patch_solar_pipeline(monkeypatch)
+
+    def _detect(site_dir):
+        (Path(site_dir) / "analysis").mkdir(parents=True, exist_ok=True)
+        (Path(site_dir) / "analysis" / "detect_summary.json").write_text(
+            json.dumps({"coverage": {
+                "panel_area_fraction_median": 0.067,
+                "expected_panel_area_fraction": 0.3369,
+                "measured_over_expected": 0.199,
+                "coverage_warning": "panel fill 0.067 is 0.20x the 0.337 expected",
+            }}),
+            encoding="utf-8",
+        )
+        return {"raw_anomalies": 5}
+
+    monkeypatch.setattr(
+        "terranova_operator.workers.process_worker.detect_run", _detect
+    )
+
+    panel = ProcessPipelinePanel(tmp_path)
+    qtbot.addWidget(panel)
+    panel.set_site("acme-run-2026-05-31", "solar")
+    panel.start_pipeline()
+    qtbot.waitUntil(lambda: panel.result() is not None, timeout=5000)
+
+    notice = panel.coverage_notice_text()
+    assert notice is not None and "may be missing" in notice
+    assert notice in panel._log.toPlainText()
+    assert panel._status_label.text().startswith("Pipeline complete.")
+    assert "Coverage notice" in panel._status_label.text()
