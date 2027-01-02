@@ -52,7 +52,7 @@ starlette==1.6.0
 uvicorn==0.52.3
 anyio==4.14.2
 
-sqlalchemy==2.0.52
+sqlalchemy==2.1.10
 asyncpg==0.31.0
 alembic==1.19.1
 geoalchemy2==0.20.0
